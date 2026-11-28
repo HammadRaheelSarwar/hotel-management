@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Clock, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -6,20 +6,16 @@ import { apiRequest } from '@/services/api';
 import { formatCurrency } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
-
-interface SpaService {
-  id: string;
-  category: string;
-  name: string;
-  description: string;
-  duration_minutes: number;
-  price: string;
-  image_url: string;
-}
+import {
+  PUBLIC_SPA_SERVICES,
+  PUBLIC_SPA_SLOTS,
+  type PublicSpaService,
+} from '@/data/publicCatalog';
 
 export function SpaPage() {
   const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   const [selectedServiceId, setSelectedServiceId] = useState('');
+  const [activeCategory, setActiveCategory] = useState('All');
   const [date, setDate] = useState(tomorrow);
   const [selectedSlot, setSelectedSlot] = useState('14:00');
   const [customerName, setCustomerName] = useState('');
@@ -28,21 +24,43 @@ export function SpaPage() {
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const { data: services = [] } = useQuery({
+  const { data: apiServices } = useQuery({
     queryKey: ['spa-services'],
-    queryFn: () => apiRequest<SpaService[]>('/spa/services'),
+    queryFn: () => apiRequest<PublicSpaService[]>('/spa/services'),
+    retry: false,
   });
 
-  const { data: slots = [], refetch: refetchSlots } = useQuery({
+  const { data: apiSlots, refetch: refetchSlots } = useQuery({
     queryKey: ['spa-slots', date],
     queryFn: () => apiRequest<Array<{ time: string; available: boolean }>>(`/spa/slots?date=${date}`),
+    retry: false,
   });
+
+  const isLiveBackend = Boolean(apiServices && apiServices.length > 0);
+  const services = isLiveBackend ? apiServices! : PUBLIC_SPA_SERVICES;
+  const slots = apiSlots && apiSlots.length > 0 ? apiSlots : PUBLIC_SPA_SLOTS;
+
+  const categories = useMemo(
+    () => ['All', ...Array.from(new Set(services.map((s) => s.category)))],
+    [services]
+  );
+
+  const visibleServices = useMemo(
+    () => (activeCategory === 'All' ? services : services.filter((s) => s.category === activeCategory)),
+    [services, activeCategory]
+  );
 
   const activeServiceId = selectedServiceId || services[0]?.id || '';
 
   const handleBook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeServiceId) return;
+    if (!isLiveBackend) {
+      toast.success(`Spa ritual request noted for ${date} at ${selectedSlot}. Our Thermal Sanctuary concierge will confirm shortly.`);
+      setCustomerName('');
+      setNotes('');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await apiRequest<{ appointment_number: string }>('/spa/appointments', {
@@ -83,17 +101,39 @@ export function SpaPage() {
 
       <div className="max-w-7xl mx-auto px-6 sm:px-8 py-14 grid grid-cols-1 lg:grid-cols-12 gap-10">
         <div className="lg:col-span-7 space-y-6">
-          <h2 className="font-serif text-3xl text-[#292522]">Signature Treatments</h2>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#C4A16A]/40 pb-4">
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.25em] text-[#C4A16A]">Curated Wellness Menu</p>
+              <h2 className="font-serif text-3xl text-[#292522]">Signature Treatments</h2>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setActiveCategory(cat)}
+                  className={`px-3 py-1.5 text-[10px] uppercase tracking-[0.14em] border transition-colors ${
+                    activeCategory === cat
+                      ? 'bg-[#292522] text-white border-[#292522]'
+                      : 'bg-white text-[#514238] border-[#E8DFD1] hover:border-[#C4A16A]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="space-y-4">
-            {services.map((svc) => (
+            {visibleServices.map((svc) => (
               <div
                 key={svc.id}
                 onClick={() => setSelectedServiceId(svc.id)}
                 className={`cursor-pointer bg-white border p-6 transition-all flex flex-col sm:flex-row gap-5 ${
-                  activeServiceId === svc.id ? 'border-[#C4A16A] shadow-luxury' : 'border-[#E8DFD1]'
+                  activeServiceId === svc.id ? 'border-[#C4A16A] shadow-luxury' : 'border-[#E8DFD1] hover:border-[#C4A16A]/60'
                 }`}
               >
-                <img src={svc.image_url || '/images/spa-sanctuary.jpg'} alt={svc.name} className="w-full sm:w-36 h-32 object-cover" />
+                <img src={svc.image_url || '/images/spa-sanctuary.jpg'} alt={svc.name} className="w-full sm:w-40 h-36 object-cover" />
                 <div className="flex-1 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -103,9 +143,14 @@ export function SpaPage() {
                     <span className="font-serif text-2xl text-[#292522]">{formatCurrency(svc.price)}</span>
                   </div>
                   <p className="text-xs text-[#8D8983] leading-relaxed">{svc.description}</p>
-                  <p className="text-xs text-[#514238] flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#C4A16A]" /> {svc.duration_minutes} minutes
-                  </p>
+                  <div className="flex items-center justify-between pt-1">
+                    <p className="text-xs text-[#514238] flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-[#C4A16A]" /> {svc.duration_minutes} minutes
+                    </p>
+                    <span className="text-[10px] uppercase tracking-[0.16em] text-[#C4A16A]">
+                      {activeServiceId === svc.id ? 'Selected' : 'Select Ritual'}
+                    </span>
+                  </div>
                 </div>
               </div>
             ))}
