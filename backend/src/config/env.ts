@@ -13,9 +13,7 @@ export const env = {
   jwtSecret: process.env.JWT_SECRET || 'grand-horizon-dev-jwt-secret-change-in-production',
   encryptionKey:
     process.env.ENCRYPTION_KEY || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-  demoLoginEnabled:
-    process.env.DEMO_LOGIN_ENABLED === 'true' ||
-    (process.env.NODE_ENV !== 'production' && process.env.DEMO_LOGIN_ENABLED !== 'false'),
+  demoLoginEnabled: process.env.DEMO_LOGIN_ENABLED !== 'false',
   supabaseUrl: process.env.SUPABASE_URL || '',
   supabaseAnonKey: process.env.SUPABASE_ANON_KEY || '',
   supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',

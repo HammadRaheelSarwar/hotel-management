@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiRequest, getAuthToken, setAuthToken } from '@/services/api';
+import { ApiError, apiRequest, getAuthToken, setAuthToken } from '@/services/api';
+import { DEMO_PERSONA_BY_ROLE } from '@/data/demoAccounts';
 
 export interface UserSession {
   id: string;
@@ -11,6 +12,24 @@ export interface UserSession {
   guestId?: string | null;
   employeeId?: string | null;
   profile?: Record<string, unknown>;
+}
+
+const PREVIEW_TOKEN_PREFIX = 'gh_demo_preview:';
+
+function buildPreviewSession(roleSlug: string): UserSession | null {
+  const persona = DEMO_PERSONA_BY_ROLE.get(roleSlug);
+  if (!persona) return null;
+  return {
+    id: `preview-${persona.role_slug}`,
+    email: persona.email,
+    fullName: persona.full_name,
+    hotelId: 'preview-hotel',
+    roles: [persona.role_slug],
+    permissions: persona.permissions,
+    guestId: persona.role_slug === 'guest' ? 'preview-guest' : null,
+    employeeId: persona.role_slug !== 'guest' ? `preview-emp-${persona.role_slug}` : null,
+    profile: { previewMode: true },
+  };
 }
 
 interface AuthContextValue {
@@ -37,6 +56,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setLoading(false);
       return;
+    }
+    if (token.startsWith(PREVIEW_TOKEN_PREFIX)) {
+      const roleSlug = token.slice(PREVIEW_TOKEN_PREFIX.length);
+      const preview = buildPreviewSession(roleSlug);
+      if (preview) {
+        setUser(preview);
+        setLoading(false);
+        return;
+      }
     }
     try {
       const data = await apiRequest<UserSession>('/auth/me');
@@ -80,13 +108,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const demoLogin = async (roleSlug: string) => {
-    const data = await apiRequest<{ token: string; user: UserSession }>('/auth/demo-login', {
-      method: 'POST',
-      body: JSON.stringify({ roleSlug }),
-    });
-    setAuthToken(data.token);
-    setUser(data.user);
-    return data.user;
+    try {
+      const data = await apiRequest<{ token: string; user: UserSession }>('/auth/demo-login', {
+        method: 'POST',
+        body: JSON.stringify({ roleSlug }),
+      });
+      setAuthToken(data.token);
+      setUser(data.user);
+      return data.user;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        throw err;
+      }
+      const preview = buildPreviewSession(roleSlug);
+      if (preview) {
+        setAuthToken(`${PREVIEW_TOKEN_PREFIX}${roleSlug}`);
+        setUser(preview);
+        return preview;
+      }
+      throw err;
+    }
   };
 
   const logout = () => {

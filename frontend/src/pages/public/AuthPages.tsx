@@ -1,12 +1,19 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { KeyRound, Shield } from 'lucide-react';
+import { ArrowRight, KeyRound, Shield } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { apiRequest } from '@/services/api';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
+import {
+  DEMO_PERSONA_BY_ROLE,
+  DEMO_PERSONAS,
+  DEMO_ROLE_GROUPS,
+  getLandingPathForRoles,
+  type DemoRoleGroup,
+} from '@/data/demoAccounts';
 
 interface DemoAccount {
   email: string;
@@ -21,31 +28,36 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [activeGroup, setActiveGroup] = useState<'All' | DemoRoleGroup>('All');
 
   const demoEnabled = import.meta.env.VITE_DEMO_LOGIN_ENABLED !== 'false';
-  const { data: demoAccounts = [] } = useQuery({
+  const { data: apiDemoAccounts = [] } = useQuery({
     queryKey: ['demo-accounts'],
     queryFn: () => apiRequest<DemoAccount[]>('/auth/demo-accounts'),
     enabled: demoEnabled,
     retry: false,
   });
 
-  const redirectAfterAuth = (roles: string[]) => {
-    const isStaff = roles.some((r) => r !== 'guest');
-    if (!isStaff) {
-      navigate('/my-account');
-      return;
-    }
-    if (roles.includes('kitchen_staff') || roles.includes('kitchen_manager')) {
-      navigate('/admin/kitchen');
-    } else if (roles.includes('waiter') || roles.includes('cashier')) {
-      navigate('/admin/pos');
-    } else if (roles.includes('housekeeping_staff') || roles.includes('housekeeping_manager')) {
-      navigate('/admin/housekeeping');
-    } else {
-      navigate('/admin/dashboard');
-    }
-  };
+  const mergedAccounts = useMemo(() => {
+    if (apiDemoAccounts.length === 0) return DEMO_PERSONAS;
+    const bySlug = new Map(apiDemoAccounts.map((a) => [a.role_slug, a]));
+    return DEMO_PERSONAS.map((persona) => {
+      const live = bySlug.get(persona.role_slug);
+      return live
+        ? {
+            ...persona,
+            email: live.email,
+            full_name: live.full_name,
+            role_name: live.role_name,
+          }
+        : persona;
+    });
+  }, [apiDemoAccounts]);
+
+  const visibleAccounts = useMemo(
+    () => (activeGroup === 'All' ? mergedAccounts : mergedAccounts.filter((a) => a.group === activeGroup)),
+    [mergedAccounts, activeGroup]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,7 +65,7 @@ export function LoginPage() {
     try {
       const user = await login(email, password);
       toast.success(`Welcome back, ${user.fullName}`);
-      redirectAfterAuth(user.roles);
+      navigate(getLandingPathForRoles(user.roles));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Invalid credentials');
     } finally {
@@ -65,8 +77,14 @@ export function LoginPage() {
     setLoading(true);
     try {
       const user = await demoLogin(roleSlug);
-      toast.success(`Signed in as ${user.fullName} (${roleSlug.replace('_', ' ')})`);
-      redirectAfterAuth(user.roles);
+      const persona = DEMO_PERSONA_BY_ROLE.get(roleSlug);
+      const isPreview = Boolean(user.profile?.previewMode);
+      toast.success(
+        isPreview
+          ? `Signed in (Preview) as ${user.fullName} — ${persona?.moduleLabel || roleSlug}`
+          : `Signed in as ${user.fullName} (${persona?.role_name || roleSlug.replace('_', ' ')})`
+      );
+      navigate(getLandingPathForRoles(user.roles));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Demo login unavailable');
     } finally {
@@ -76,8 +94,8 @@ export function LoginPage() {
 
   return (
     <div className="bg-[#F6F2EB] min-h-[85vh] py-16 px-6">
-      <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <form onSubmit={handleSubmit} className="lg:col-span-6 bg-white border border-[#E8DFD1] p-8 shadow-luxury space-y-5">
+      <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <form onSubmit={handleSubmit} className="lg:col-span-5 bg-white border border-[#E8DFD1] p-8 shadow-luxury space-y-5">
           <div>
             <p className="text-[11px] uppercase tracking-[0.28em] text-[#C4A16A]">Grand Horizon Portal</p>
             <h1 className="font-serif text-4xl text-[#292522] mt-1">Sign In</h1>
@@ -97,28 +115,72 @@ export function LoginPage() {
           <Button type="submit" className="w-full" size="lg" disabled={loading}>
             {loading ? 'Authenticating...' : 'Sign In'}
           </Button>
+          {demoEnabled && (
+            <div className="border-t border-[#E8DFD1] pt-4 text-[11px] text-[#8D8983] space-y-1">
+              <p className="uppercase tracking-[0.16em] text-[#514238] font-medium">Demo Credentials</p>
+              <p>
+                Click any persona on the right for 1-click access, or sign in with any seeded email (e.g.{' '}
+                <code className="text-[#292522]">admin@grandhorizonhotel.com</code>) and password{' '}
+                <code className="text-[#292522]">HorizonDemo2026!</code>.
+              </p>
+            </div>
+          )}
         </form>
 
-        {demoEnabled && demoAccounts.length > 0 && (
-          <div className="lg:col-span-6 bg-[#292522] text-white border border-[#C4A16A]/40 p-7 space-y-4">
-            <div className="flex items-center gap-2 text-[#C4A16A]">
-              <Shield className="w-4 h-4" />
-              <span className="text-[10px] uppercase tracking-[0.22em]">Development Demo Access (All 18 Roles)</span>
+        {demoEnabled && (
+          <div className="lg:col-span-7 bg-[#292522] text-white border border-[#C4A16A]/40 p-7 space-y-4 shadow-luxury">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#C4A16A]">
+                <Shield className="w-4 h-4" />
+                <span className="text-[10px] uppercase tracking-[0.22em]">
+                  Demo Access — All 18 Dashboards &amp; Management Roles
+                </span>
+              </div>
+              <span className="text-[10px] uppercase tracking-[0.16em] text-[#E8DFD1]/70">
+                1-Click Role Switch
+              </span>
             </div>
+
             <p className="text-xs text-[#E8DFD1]/80 leading-relaxed">
-              Test role-based dashboards, strict backend permissions, and guest self-service directly with seeded hotel personas.
+              Launch straight into each department&apos;s workspace — Executive ERP, Front Desk, Dining &amp; POS, Kitchen Display, Housekeeping, HR &amp; Payroll, Inventory, Finance &amp; P&amp;L, Spa, or Guest Portal.
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[340px] overflow-y-auto pr-1">
-              {demoAccounts.map((acc) => (
+
+            <div className="flex flex-wrap gap-1.5">
+              {(['All', ...DEMO_ROLE_GROUPS] as const).map((grp) => (
+                <button
+                  key={grp}
+                  type="button"
+                  onClick={() => setActiveGroup(grp)}
+                  className={`px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] border transition-colors ${
+                    activeGroup === grp
+                      ? 'bg-[#C4A16A] text-[#292522] border-[#C4A16A] font-semibold'
+                      : 'bg-[#514238]/40 text-[#E8DFD1] border-[#C4A16A]/25 hover:border-[#C4A16A]'
+                  }`}
+                >
+                  {grp === 'All' ? `All (${mergedAccounts.length})` : grp}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
+              {visibleAccounts.map((acc) => (
                 <button
                   key={acc.role_slug}
                   type="button"
                   disabled={loading}
                   onClick={() => handleDemo(acc.role_slug)}
-                  className="text-left p-2.5 bg-[#514238]/50 hover:bg-[#C4A16A] hover:text-[#292522] border border-[#C4A16A]/25 transition-colors"
+                  className="group text-left p-3 bg-[#514238]/45 hover:bg-[#C4A16A] hover:text-[#292522] border border-[#C4A16A]/25 transition-colors flex flex-col justify-between gap-1.5"
                 >
-                  <p className="text-[10px] uppercase tracking-wider font-semibold truncate">{acc.role_name}</p>
-                  <p className="text-[10px] opacity-75 truncate">{acc.full_name}</p>
+                  <div>
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-[10px] uppercase tracking-wider font-semibold truncate">{acc.role_name}</p>
+                      <ArrowRight className="w-3 h-3 opacity-60 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                    </div>
+                    <p className="text-[11px] opacity-85 truncate">{acc.full_name}</p>
+                  </div>
+                  <p className="text-[9px] uppercase tracking-[0.14em] text-[#C4A16A] group-hover:text-[#292522] truncate">
+                    {acc.moduleLabel}
+                  </p>
                 </button>
               ))}
             </div>
