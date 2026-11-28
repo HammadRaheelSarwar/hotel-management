@@ -406,6 +406,54 @@ router.post(
   })
 );
 
+router.put(
+  '/rooms/:id',
+  requireAuth,
+  requirePermission('rooms:write'),
+  asyncHandler(async (req, res) => {
+    const body = z
+      .object({
+        roomNumber: z.string().min(1).optional(),
+        roomTypeId: z.string().uuid().optional(),
+        floor: z.number().int().min(0).optional(),
+        wing: z.string().min(1).optional(),
+        notes: z.string().nullable().optional(),
+      })
+      .parse(req.body);
+
+    const updated = await query(
+      `UPDATE rooms SET
+         room_number = COALESCE($1, room_number),
+         room_type_id = COALESCE($2, room_type_id),
+         floor = COALESCE($3, floor),
+         wing = COALESCE($4, wing),
+         notes = CASE WHEN $5::boolean THEN $6 ELSE notes END
+       WHERE id = $7 AND deleted_at IS NULL
+       RETURNING *`,
+      [
+        body.roomNumber ?? null,
+        body.roomTypeId ?? null,
+        body.floor ?? null,
+        body.wing ?? null,
+        body.notes !== undefined,
+        body.notes ?? null,
+        req.params.id,
+      ]
+    );
+    if (updated.rows.length === 0) throw new NotFoundError('Room not found');
+    await recordAuditLog({
+      hotelId: req.user!.hotelId,
+      userId: req.user!.id,
+      action: 'UPDATE_ROOM',
+      entityType: 'room',
+      entityId: String(updated.rows[0].id),
+      newValues: body,
+      req,
+    });
+    res.json({ success: true, data: updated.rows[0] });
+  })
+);
+
 router.patch(
   '/rooms/:id/status',
   requireAuth,

@@ -387,11 +387,12 @@ router.get(
   '/notifications',
   requireAuth,
   asyncHandler(async (req, res) => {
+    const isExec = req.user!.roles.some((r) => ['super_admin', 'hotel_owner', 'hotel_manager'].includes(r));
     const rows = await query(
       `SELECT * FROM notifications
-       WHERE user_id = $1 OR target_role = ANY($2::text[])
+       WHERE user_id = $1 OR target_role = ANY($2::text[]) OR target_role IS NULL OR ($3::boolean = true AND target_role <> 'guest')
        ORDER BY created_at DESC LIMIT 60`,
-      [req.user!.id, req.user!.roles]
+      [req.user!.id, req.user!.roles, isExec]
     );
     res.json({ success: true, data: rows.rows });
   })
@@ -410,10 +411,11 @@ router.post(
   '/notifications/read-all',
   requireAuth,
   asyncHandler(async (req, res) => {
+    const isExec = req.user!.roles.some((r) => ['super_admin', 'hotel_owner', 'hotel_manager'].includes(r));
     await query(
       `UPDATE notifications SET is_read = true, read_at = NOW()
-       WHERE (user_id = $1 OR target_role = ANY($2::text[])) AND is_read = false`,
-      [req.user!.id, req.user!.roles]
+       WHERE (user_id = $1 OR target_role = ANY($2::text[]) OR target_role IS NULL OR ($3::boolean = true AND target_role <> 'guest')) AND is_read = false`,
+      [req.user!.id, req.user!.roles, isExec]
     );
     res.json({ success: true });
   })

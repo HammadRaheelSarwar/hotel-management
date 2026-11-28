@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Calendar, Plus, Search } from 'lucide-react';
+import { Calendar, Eye, Plus, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiRequest } from '@/services/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -25,12 +25,18 @@ interface ReservationRow {
   balance_due: string;
   guest_name: string;
   guest_email: string;
+  special_requests?: string | null;
   rooms: Array<{ room_number: string | null; category_name: string }>;
 }
 
 export function ReservationsPage() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 15;
+  const [detailRes, setDetailRes] = useState<ReservationRow | null>(null);
   const [newOpen, setNewOpen] = useState(false);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -132,12 +138,12 @@ export function ReservationsPage() {
         </TabsList>
 
         <TabsContent value="list" className="space-y-4">
-          <div className="bg-white border border-[#E8DFD1] p-4 flex flex-wrap gap-3">
-            <div className="relative flex-1 min-w-[220px]">
+          <div className="bg-white border border-[#E8DFD1] p-4 flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[200px]">
               <Search className="w-4 h-4 text-[#8D8983] absolute left-3 top-3" />
-              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by reservation # or guest..." className="pl-9" />
+              <Input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search by reservation # or guest..." className="pl-9" />
             </div>
-            <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 border border-[#E8DFD1] bg-white px-3 text-xs">
+            <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="h-10 border border-[#E8DFD1] bg-white px-3 text-xs">
               <option value="">All Statuses</option>
               <option value="pending">Pending</option>
               <option value="confirmed">Confirmed</option>
@@ -145,55 +151,116 @@ export function ReservationsPage() {
               <option value="checked_out">Checked Out</option>
               <option value="cancelled">Cancelled</option>
             </select>
+            <Input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} className="w-38 text-xs" aria-label="Check-in from" />
+            <Input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} className="w-38 text-xs" aria-label="Check-in to" />
+            {(fromDate || toDate || status || search) && (
+              <Button size="sm" variant="ghost" onClick={() => { setSearch(''); setStatus(''); setFromDate(''); setToDate(''); setPage(1); }}>
+                Reset
+              </Button>
+            )}
           </div>
 
-          <div className="bg-white border border-[#E8DFD1]">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Booking #</TableHead>
-                  <TableHead>Guest</TableHead>
-                  <TableHead>Room</TableHead>
-                  <TableHead>Dates</TableHead>
-                  <TableHead>Total / Bal</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {reservations.slice(0, 60).map((r) => (
-                  <TableRow key={r.id}>
-                    <TableCell className="font-semibold">{r.reservation_number}</TableCell>
-                    <TableCell>
-                      <div>{r.guest_name}</div>
-                      <div className="text-[11px] text-[#8D8983]">{r.source}</div>
-                    </TableCell>
-                    <TableCell>{r.rooms.map((rm) => `${rm.category_name} #${rm.room_number || 'TBD'}`).join(', ')}</TableCell>
-                    <TableCell className="text-xs">
-                      {formatDate(r.check_in_date)} &rarr; {formatDate(r.check_out_date)}
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="font-medium">{formatCurrency(r.total_amount)}</div>
-                      <div className="text-[#8D8983]">Bal: {formatCurrency(r.balance_due)}</div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={r.status === 'checked_in' ? 'gold' : r.status === 'cancelled' ? 'danger' : 'default'}>
-                        {r.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="space-x-2">
-                      {r.status === 'pending' && (
-                        <Button size="sm" variant="outline" onClick={() => updateStatus(r.id, 'confirmed')}>Confirm</Button>
-                      )}
-                      {['pending', 'confirmed'].includes(r.status) && (
-                        <Button size="sm" variant="destructive" onClick={() => updateStatus(r.id, 'cancelled')}>Cancel</Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          {(() => {
+            const filteredRes = reservations.filter((r) => {
+              const ci = String(r.check_in_date).slice(0, 10);
+              if (fromDate && ci < fromDate) return false;
+              if (toDate && ci > toDate) return false;
+              return true;
+            });
+            const totalPages = Math.max(1, Math.ceil(filteredRes.length / pageSize));
+            const safePage = Math.min(page, totalPages);
+            const slice = filteredRes.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+            return (
+              <div className="bg-white border border-[#E8DFD1]">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Booking #</TableHead>
+                      <TableHead>Guest</TableHead>
+                      <TableHead>Room</TableHead>
+                      <TableHead>Dates</TableHead>
+                      <TableHead>Total / Bal</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {slice.map((r) => (
+                      <TableRow key={r.id}>
+                        <TableCell className="font-semibold">{r.reservation_number}</TableCell>
+                        <TableCell>
+                          <div>{r.guest_name}</div>
+                          <div className="text-[11px] text-[#8D8983]">{r.source}</div>
+                        </TableCell>
+                        <TableCell>{r.rooms.map((rm) => `${rm.category_name} #${rm.room_number || 'TBD'}`).join(', ')}</TableCell>
+                        <TableCell className="text-xs">
+                          {formatDate(r.check_in_date)} &rarr; {formatDate(r.check_out_date)}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <div className="font-medium">{formatCurrency(r.total_amount)}</div>
+                          <div className="text-[#8D8983]">Bal: {formatCurrency(r.balance_due)}</div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={r.status === 'checked_in' ? 'gold' : r.status === 'cancelled' ? 'danger' : 'default'}>
+                            {r.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="space-x-1.5 whitespace-nowrap">
+                          <Button size="sm" variant="ghost" onClick={() => setDetailRes(r)}>
+                            <Eye className="w-3.5 h-3.5" /> View
+                          </Button>
+                          {r.status === 'pending' && (
+                            <Button size="sm" variant="outline" onClick={() => updateStatus(r.id, 'confirmed')}>Confirm</Button>
+                          )}
+                          {['pending', 'confirmed'].includes(r.status) && (
+                            <Button size="sm" variant="destructive" onClick={() => updateStatus(r.id, 'cancelled')}>Cancel</Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {slice.length === 0 && (
+                      <TableRow><TableCell colSpan={7} className="text-center py-8 text-xs text-[#8D8983]">No matching reservations found.</TableCell></TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+                <div className="flex items-center justify-between px-4 py-3 border-t border-[#E8DFD1] text-xs text-[#514238]">
+                  <span>Showing {slice.length} of {filteredRes.length} reservations (Page {safePage} of {totalPages})</span>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>Previous</Button>
+                    <Button size="sm" variant="outline" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>Next</Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          <Dialog open={Boolean(detailRes)} onOpenChange={(o) => !o && setDetailRes(null)}>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Reservation Details — {detailRes?.reservation_number}</DialogTitle></DialogHeader>
+              {detailRes && (
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-2 gap-3 bg-[#F6F2EB] p-4 border border-[#E8DFD1]">
+                    <div><span className="text-[#8D8983]">Guest:</span> <strong className="block">{detailRes.guest_name}</strong></div>
+                    <div><span className="text-[#8D8983]">Email:</span> <strong className="block">{detailRes.guest_email}</strong></div>
+                    <div><span className="text-[#8D8983]">Check-In:</span> <strong className="block">{formatDate(detailRes.check_in_date)}</strong></div>
+                    <div><span className="text-[#8D8983]">Check-Out:</span> <strong className="block">{formatDate(detailRes.check_out_date)} ({detailRes.nights} nights)</strong></div>
+                    <div><span className="text-[#8D8983]">Total:</span> <strong className="block">{formatCurrency(detailRes.total_amount)}</strong></div>
+                    <div><span className="text-[#8D8983]">Paid / Balance:</span> <strong className="block">{formatCurrency(detailRes.paid_amount)} / {formatCurrency(detailRes.balance_due)}</strong></div>
+                    <div><span className="text-[#8D8983]">Source / Type:</span> <strong className="block">{detailRes.source} / {detailRes.booking_type}</strong></div>
+                    <div><span className="text-[#8D8983]">Status:</span> <Badge variant="gold">{detailRes.status}</Badge></div>
+                  </div>
+                  <div>
+                    <p className="font-semibold text-[#292522] mb-1">Rooms Assigned:</p>
+                    <p>{detailRes.rooms.map((rm) => `${rm.category_name} (#${rm.room_number || 'Unassigned'})`).join(', ')}</p>
+                  </div>
+                  {detailRes.special_requests && (
+                    <div><p className="font-semibold text-[#292522] mb-1">Special Requests:</p><p>{detailRes.special_requests}</p></div>
+                  )}
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
         </TabsContent>
 
         <TabsContent value="calendar">

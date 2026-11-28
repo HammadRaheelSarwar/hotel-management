@@ -341,4 +341,102 @@ describe('Grand Horizon Hotel Management System — Full-Stack API Integration T
     expect(xlsx.status).toBe(200);
     expect(xlsx.headers['content-type']).toContain('spreadsheetml');
   });
+
+  it('10. Authenticates all 18 demo roles and enforces staff vs guest boundaries', async () => {
+    const demoRes = await request(app).get('/api/auth/demo-accounts');
+    expect(demoRes.status).toBe(200);
+    const accounts: Array<{ email: string; role_slug: string }> = demoRes.body.data;
+    expect(accounts.length).toBe(18);
+
+    for (const acc of accounts) {
+      const loginRes = await request(app).post('/api/auth/login').send({
+        email: acc.email,
+        password: 'HorizonDemo2026!',
+      });
+      expect(loginRes.status).toBe(200);
+      const token = loginRes.body.data.token as string;
+      expect(token).toBeTruthy();
+
+      const dashRes = await request(app)
+        .get('/api/reports/dashboard')
+        .set('Authorization', `Bearer ${token}`);
+      if (acc.role_slug === 'guest') {
+        expect(dashRes.status).toBe(403);
+      } else {
+        expect(dashRes.status).toBe(200);
+      }
+    }
+  });
+
+  it('11. Verifies >= 5 realistic records across all operational modules', async () => {
+    const endpointsToCheck: Array<[string, (data: any) => number]> = [
+      ['/api/room-types', (d) => d.length],
+      ['/api/rooms', (d) => d.length],
+      ['/api/guests', (d) => d.length],
+      ['/api/reservations', (d) => d.length],
+      ['/api/restaurants', (d) => d.length],
+      ['/api/menu', (d) => d.items.length],
+      ['/api/tables', (d) => d.length],
+      ['/api/orders', (d) => d.length],
+      ['/api/kitchen/orders', (d) => d.length],
+      ['/api/housekeeping', (d) => d.length],
+      ['/api/maintenance', (d) => d.length],
+      ['/api/employees', (d) => d.length],
+      ['/api/departments', (d) => d.length],
+      ['/api/attendance', (d) => d.shifts.length],
+      ['/api/inventory', (d) => d.items.length],
+      ['/api/suppliers', (d) => d.length],
+      ['/api/invoices', (d) => d.length],
+      ['/api/payments', (d) => d.length],
+      ['/api/expenses', (d) => d.expenses.length],
+      ['/api/spa/services', (d) => d.length],
+      ['/api/spa/appointments', (d) => d.length],
+      ['/api/events', (d) => d.bookings.length],
+      ['/api/reviews', (d) => d.length],
+      ['/api/notifications', (d) => d.length],
+    ];
+
+    for (const [ep, countFn] of endpointsToCheck) {
+      const res = await request(app).get(ep).set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status, `${ep} failed`).toBe(200);
+      expect(countFn(res.body.data), `${ep} has < 5 records`).toBeGreaterThanOrEqual(5);
+    }
+  });
+
+  it('12. Supports room update, manual invoice creation, tech assignment, and moderation CRUD', async () => {
+    const updRoom = await request(app)
+      .put(`/api/rooms/${specificRoomId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ wing: 'Royal Garden Wing', notes: 'Audited suite setup' });
+    expect(updRoom.status).toBe(200);
+    expect(updRoom.body.data.wing).toBe('Royal Garden Wing');
+
+    const guestsRes = await request(app).get('/api/guests').set('Authorization', `Bearer ${adminToken}`);
+    const firstGuestId = guestsRes.body.data[0].id;
+    const invRes = await request(app)
+      .post('/api/invoices')
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        guestId: firstGuestId,
+        items: [{ description: 'Private Limo Charter', category: 'service', quantity: 1, unitPrice: 250 }],
+      });
+    expect(invRes.status).toBe(201);
+    expect(Number(invRes.body.data.total_amount)).toBeCloseTo(280, 2);
+
+    const maintRes = await request(app).get('/api/maintenance').set('Authorization', `Bearer ${adminToken}`);
+    const empRes = await request(app).get('/api/employees').set('Authorization', `Bearer ${adminToken}`);
+    const mAssign = await request(app)
+      .patch(`/api/maintenance/${maintRes.body.data[0].id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignedTechnicianId: empRes.body.data[0].id, status: 'assigned' });
+    expect(mAssign.status).toBe(200);
+
+    const revRes = await request(app).get('/api/reviews').set('Authorization', `Bearer ${adminToken}`);
+    const revPatch = await request(app)
+      .patch(`/api/reviews/${revRes.body.data[0].id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isFeatured: true });
+    expect(revPatch.status).toBe(200);
+    expect(revPatch.body.data.is_featured).toBe(true);
+  });
 });

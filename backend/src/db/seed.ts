@@ -10,7 +10,7 @@ function addDays(base: Date, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record<string, number> }> {
+export async function seedDatabase(options: { force?: boolean } = {}): Promise<{ seeded: boolean; summary: Record<string, number> }> {
   await runMigrations();
   const db = await getDb();
 
@@ -30,6 +30,7 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
   );
   const c = counts.rows[0];
   if (
+    !options.force &&
     c &&
     c.hotels_count > 0 &&
     c.restaurants_count > 0 &&
@@ -39,7 +40,7 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
   ) {
     return { seeded: false, summary: {} };
   }
-  if (c && (c.hotels_count > 0 || c.items_count > 0 || c.rooms_count > 0)) {
+  if (options.force || (c && (c.hotels_count > 0 || c.items_count > 0 || c.rooms_count > 0))) {
     await db.exec('TRUNCATE TABLE hotels, roles, permissions, amenities CASCADE');
   }
 
@@ -165,6 +166,14 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
     const taxDining = await tx.query<{ id: string }>(
       `INSERT INTO tax_rates (hotel_id, name, code, rate_percentage, applies_to, is_default)
        VALUES ($1, 'Culinary Service Tax', 'DINING-TAX-8', 8.00, 'restaurant', false) RETURNING id`,
+      [hotelId]
+    );
+    await tx.query(
+      `INSERT INTO tax_rates (hotel_id, name, code, rate_percentage, applies_to, is_default)
+       VALUES
+       ($1, 'Thermal Spa Wellness Levy', 'SPA-TAX-75', 7.50, 'spa', false),
+       ($1, 'Banquet & Events Tax', 'EVENT-TAX-10', 10.00, 'events', false),
+       ($1, 'City Tourism Heritage Levy', 'CITY-LEVY-35', 3.50, 'all', false)`,
       [hotelId]
     );
     void taxRoom;
@@ -383,13 +392,23 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
       }
     }
 
-    // Seasonal Rates
+    // Seasonal Rates (5 rules)
     await tx.query(
       `INSERT INTO room_rate_seasons (hotel_id, name, start_date, end_date, multiplier, is_active)
        VALUES
        ($1, 'Alpine Winter Gala Season', $2, $3, 1.200, true),
-       ($1, 'Mediterranean Spring Escape', $4, $5, 1.100, true)`,
-      [hotelId, addDays(today, 20), addDays(today, 60), addDays(today, 90), addDays(today, 150)]
+       ($1, 'Mediterranean Spring Escape', $4, $5, 1.100, true),
+       ($1, 'Geneva Lakefront Summer Peak', $6, $7, 1.300, true),
+       ($1, 'Autumn Diplomatic Forum Week', $8, $9, 1.250, true),
+       ($1, 'Off-Peak Quiet Retreat', $10, $11, 0.900, true)`,
+      [
+        hotelId,
+        addDays(today, 20), addDays(today, 60),
+        addDays(today, 90), addDays(today, 140),
+        addDays(today, 150), addDays(today, 185),
+        addDays(today, 190), addDays(today, 220),
+        addDays(today, 280), addDays(today, 330),
+      ]
     );
 
     // 6. Departments, Positions, 25 Employees, Shifts & Attendance
@@ -475,6 +494,13 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
       `INSERT INTO shifts (hotel_id, department_id, name, start_time, end_time) VALUES ($1, $2, 'Evening Shift', '15:00', '23:00') RETURNING id`,
       [hotelId, deptMap.get('FNB')!]
     );
+    await tx.query(
+      `INSERT INTO shifts (hotel_id, department_id, name, start_time, end_time) VALUES
+       ($1, $2, 'Culinary Prep Shift', '06:00', '14:00'),
+       ($1, $3, 'Housekeeping Turnover Shift', '08:00', '16:00'),
+       ($1, $4, 'Night Audit Shift', '23:00', '07:00')`,
+      [hotelId, deptMap.get('KITCHEN')!, deptMap.get('HOUSEKEEPING')!, deptMap.get('FRONT_OFFICE')!]
+    );
     for (let i = 0; i < allEmpIds.length; i++) {
       await tx.query(
         `INSERT INTO attendance (hotel_id, employee_id, shift_id, attendance_date, clock_in, status, hours_worked)
@@ -488,6 +514,28 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
         ]
       );
     }
+
+    // 6 Leave Requests across pending, approved & rejected
+    await tx.query(
+      `INSERT INTO leave_requests (hotel_id, employee_id, leave_type, start_date, end_date, days_count, reason, status, approved_by, approved_at)
+       VALUES
+       ($1, $2, 'annual', $8, $9, 3, 'Family holiday in Lucerne', 'pending', NULL, NULL),
+       ($1, $3, 'sick', $10, $11, 2, 'Seasonal recovery leave', 'approved', $7, NOW()),
+       ($1, $4, 'annual', $12, $13, 4, 'Autumn culinary workshop travel', 'pending', NULL, NULL),
+       ($1, $5, 'emergency', $10, $10, 1, 'Personal family appointment', 'approved', $7, NOW()),
+       ($1, $6, 'unpaid', $14, $15, 5, 'Extended travel request during gala peak', 'rejected', $7, NOW()),
+       ($1, $16, 'annual', $12, $13, 2, 'Personal wellness retreat', 'pending', NULL, NULL)`,
+      [
+        hotelId,
+        allEmpIds[4], allEmpIds[18], allEmpIds[7], allEmpIds[9], allEmpIds[15],
+        adminUserId,
+        addDays(today, 5), addDays(today, 7),
+        addDays(today, 0), addDays(today, 1),
+        addDays(today, 12), addDays(today, 15),
+        addDays(today, 22), addDays(today, 26),
+        allEmpIds[20],
+      ]
+    );
 
     // Payroll records for last month
     const payStart = addDays(today, -30);
@@ -589,6 +637,51 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
       );
     }
 
+    // 5 Purchase Orders & Stock Receipts
+    const poSeeds = [
+      ['PO-2026-001', 0, 'received', -12, -10, 'SKU-F01', 15, 118.0, 'INV-MT-8821'],
+      ['PO-2026-002', 2, 'received', -9, -7, 'SKU-F03', 80, 6.2, 'INV-LS-4410'],
+      ['PO-2026-003', 3, 'received', -6, -4, 'SKU-B03', 120, 2.8, 'INV-GC-9012'],
+      ['PO-2026-004', 5, 'ordered', -2, null, 'SKU-C01', 40, 11.5, null],
+      ['PO-2026-005', 8, 'partially_received', -4, null, 'SKU-M01', 10, 135.0, 'INV-HM-2091'],
+    ] as const;
+    for (let idx = 0; idx < poSeeds.length; idx++) {
+      const [poNo, supIdx, poStatus, ordOff, recOff, sku, qty, cost, supInv] = poSeeds[idx];
+      const sub = Math.round(qty * cost * 100) / 100;
+      const poRes = await tx.query<{ id: string }>(
+        `INSERT INTO purchase_orders (
+          hotel_id, po_number, supplier_id, status, order_date, expected_date, received_date,
+          subtotal, tax_amount, total_amount, supplier_invoice_no, notes, created_by, approved_by
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$8,$9,$10,$11,$11) RETURNING id`,
+        [
+          hotelId, poNo, supplierIds[supIdx], poStatus,
+          addDays(today, ordOff), addDays(today, ordOff + 3),
+          recOff !== null ? addDays(today, recOff) : null,
+          sub, supInv, `Scheduled replenishment for ${sku}`, adminUserId,
+        ]
+      );
+      const poId = poRes.rows[0].id;
+      const qtyRec = poStatus === 'received' ? qty : poStatus === 'partially_received' ? Math.floor(qty / 2) : 0;
+      await tx.query(
+        `INSERT INTO purchase_order_items (purchase_order_id, inventory_item_id, quantity_ordered, quantity_received, unit_cost, total_cost)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [poId, invItemMap.get(sku)!, qty, qtyRec, cost, sub]
+      );
+      if (qtyRec > 0) {
+        await tx.query(
+          `INSERT INTO stock_receipts (hotel_id, purchase_order_id, receipt_number, received_by, notes)
+           VALUES ($1,$2,$3,$4,$5)`,
+          [hotelId, poId, `GRN-2026-00${idx + 1}`, adminUserId, `Verified delivery for ${poNo}`]
+        );
+      }
+    }
+    await tx.query(
+      `INSERT INTO stock_receipts (hotel_id, purchase_order_id, receipt_number, received_by, notes)
+       SELECT $1, id, 'GRN-2026-004', $2, 'Initial partial vault intake'
+       FROM purchase_orders WHERE po_number = 'PO-2026-004'`,
+      [hotelId, adminUserId]
+    );
+
     // 8. 2 Restaurants, 20 Tables, 11 Food Categories, 60 Food Menu Items
     const rest1 = await tx.query<{ id: string }>(
       `INSERT INTO restaurants (hotel_id, name, slug, cuisine_type, description, opening_hours, location, capacity, image_url)
@@ -602,6 +695,14 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
        VALUES ($1, 'The Brass Courtyard & Hearth', 'brass-courtyard', 'Royal Pakistani, Charcoal BBQ & Artisanal Lounge',
        'Live charcoal tandoor theater, slow-cooked saffron handis, and botanical elixirs beneath limestone arches.',
        '12:00 – 01:00 Daily', 'Terrace Pavilion', 64, '/images/restaurant-lounge.jpg') RETURNING id`,
+      [hotelId]
+    );
+    await tx.query(
+      `INSERT INTO restaurants (hotel_id, name, slug, cuisine_type, description, opening_hours, location, capacity, image_url)
+       VALUES
+       ($1, 'Le Cellier Tasting Salon', 'le-cellier-salon', 'Chef Degustation & Artisanal Pairings', 'Intimate subterranean stone vault hosting five-course seasonal tasting journeys.', '18:00 – 23:30 Tue–Sun', 'Lower Limestone Vault', 24, '/images/restaurant-interior.jpg'),
+       ($1, 'Veranda Poolside Bistro', 'veranda-poolside', 'Mediterranean Light Fare & Crudo', 'Sun-drenched lakeside terrace offering chilled seafood, crisp salads, and cold-pressed elixirs.', '10:00 – 20:00 Daily', 'Thermal Pool Deck', 42, '/images/pool-thermal.jpg'),
+       ($1, 'Observatory Sky Lounge', 'observatory-sky', 'Artisanal Patisserie & Evening Mixology', 'Panoramic sixth-floor lounge presenting Valrhona pastries, single-estate espresso, and evening small plates.', '14:00 – 01:30 Daily', 'Penthouse Level 6', 48, '/images/restaurant-lounge.jpg')`,
       [hotelId]
     );
     const rest1Id = rest1.rows[0].id;
@@ -772,6 +873,23 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
       [biryaniRecipe.rows[0].id, invItemMap.get('SKU-F03')!, invItemMap.get('SKU-F06')!]
     );
 
+    const extraRecipes: Array<[number, string, number, string, string]> = [
+      [17, 'SKU-F05', 0.220, 'kg', 'Crisp skin in clarified butter, finish with Champagne beurre blanc'],
+      [16, 'SKU-F06', 0.320, 'kg', 'Roast alpine lamb rack with rosemary crust and jus'],
+      [44, 'SKU-F07', 0.120, 'kg', 'Layer Valrhona ganache with caramelized puff pastry'],
+      [11, 'SKU-F04', 0.015, 'kg', 'Simmer porcini veloute and shave fresh black truffle tableside'],
+    ];
+    for (const [itemIdx, sku, qtyReq, unit, instr] of extraRecipes) {
+      const rRow = await tx.query<{ id: string }>(
+        `INSERT INTO recipes (hotel_id, food_item_id, yield_quantity, instructions) VALUES ($1, $2, 1, $3) RETURNING id`,
+        [hotelId, foodItemIds[itemIdx].id, instr]
+      );
+      await tx.query(
+        `INSERT INTO recipe_ingredients (recipe_id, inventory_item_id, quantity_required, unit) VALUES ($1, $2, $3, $4)`,
+        [rRow.rows[0].id, invItemMap.get(sku)!, qtyReq, unit]
+      );
+    }
+
     // 9. 100 Sample Guests (index 0 linked to demo guest profile)
     const firstNames = ['Sophia', 'Alexander', 'Elena', 'Marcus', 'Layla', 'Tariq', 'Charlotte', 'Henrik', 'Amina', 'Sebastian'];
     const lastNames = ['Kensington', 'Vonder', 'Al-Fayed', 'Beaumont', 'Lindqvist', 'Qureshi', 'Moretti', 'Takahashi', 'Sterling', 'Delacroix'];
@@ -812,6 +930,15 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
     let resSeq = 1;
     let invSeq = 1;
     let paySeq = 1;
+    const settledInvoicesForSeed: Array<{
+      reservationId: string;
+      guestId: string;
+      roomId: string;
+      invoiceId: string;
+      paymentId: string;
+      paidAmt: number;
+      checkOut: string;
+    }> = [];
 
     for (let rIdx = 0; rIdx < allRooms.length; rIdx++) {
       const room = allRooms[rIdx];
@@ -971,9 +1098,43 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
               `UPDATE guests SET total_spending = total_spending + $1, total_stays = total_stays + 1 WHERE id = $2`,
               [paidAmt, guestId]
             );
+            settledInvoicesForSeed.push({
+              reservationId,
+              guestId,
+              roomId: room.id,
+              invoiceId,
+              paymentId: pRow.rows[0].id,
+              paidAmt,
+              checkOut,
+            });
           }
         }
       }
+    }
+
+    // Seed Check-Out records (6) & Partial Courtesy Refunds (5) from settled historical stays
+    for (let idx = 0; idx < Math.min(6, settledInvoicesForSeed.length); idx++) {
+      const s = settledInvoicesForSeed[idx];
+      await tx.query(
+        `INSERT INTO check_outs (hotel_id, reservation_id, guest_id, room_id, checked_out_by, departure_time, late_check_out, late_check_out_fee, final_invoice_id, settled_amount, notes)
+         VALUES ($1,$2,$3,$4,$5,$6::timestamptz,$7,$8,$9,$10,$11)`,
+        [
+          hotelId, s.reservationId, s.guestId, s.roomId, userIdByRole.get('receptionist')!,
+          `${s.checkOut}T11:30:00Z`, idx % 2 === 1, idx % 2 === 1 ? 95 : 0, s.invoiceId, s.paidAmt,
+          'Folio settled in full; room released to housekeeping.',
+        ]
+      );
+    }
+    for (let idx = 0; idx < Math.min(5, settledInvoicesForSeed.length); idx++) {
+      const s = settledInvoicesForSeed[idx];
+      await tx.query(
+        `INSERT INTO refunds (hotel_id, payment_id, invoice_id, refund_reference, amount, reason, status, approved_by)
+         VALUES ($1,$2,$3,$4,$5,$6,'processed',$7)`,
+        [
+          hotelId, s.paymentId, s.invoiceId, `REF-2026-00${idx + 1}`,
+          25.00 + idx * 10, 'Courtesy mini-bar / spa scheduling adjustment', userIdByRole.get('accountant')!,
+        ]
+      );
     }
 
     // Set a few non-occupied rooms to cleaning/maintenance for realistic operational telemetry
@@ -1033,48 +1194,153 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
       );
     }
 
-    // Room service requests
-    await tx.query(
-      `INSERT INTO room_service_requests (hotel_id, room_id, guest_id, category, items_summary, priority, assigned_employee_id, status, charge_amount)
-       VALUES
-       ($1, $2, $3, 'towels_toiletries', 'Extra warm Egyptian cotton bath sheets & Acqua Botanica kit', 'high', $4, 'in_progress', 0),
-       ($1, $5, $6, 'food_beverage', 'Midnight Wagyu Tenderloin & Saffron Citrus Elixir', 'normal', $7, 'pending', 112.00)`,
-      [hotelId, allRooms[1].id, guestIds[1], employeeMap.get('EMP-010')!, allRooms[2].id, guestIds[2], employeeMap.get('EMP-005')!]
-    );
+    // Room service & Guest service requests (6 each), Laundry (5), Airport Transfers (5)
+    const srStatuses = ['pending', 'assigned', 'in_progress', 'completed', 'pending', 'in_progress'] as const;
+    const srCategories = ['towels_toiletries', 'food_beverage', 'cleaning', 'laundry', 'concierge', 'maintenance'] as const;
+    for (let i = 0; i < 6; i++) {
+      const srRes = await tx.query<{ id: string }>(
+        `INSERT INTO service_requests (hotel_id, request_number, guest_id, room_id, category, title, description, priority, status, assigned_to, charge_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [
+          hotelId,
+          `SRV-2026-00${i + 1}`,
+          guestIds[i],
+          allRooms[i].id,
+          srCategories[i],
+          `Suite ${allRooms[i].roomNumber} ${srCategories[i].replace('_', ' ')} request`,
+          `Bespoke guest request for Room ${allRooms[i].roomNumber}`,
+          i % 2 === 0 ? 'high' : 'normal',
+          srStatuses[i],
+          employeeMap.get('EMP-010')!,
+          i === 1 ? 112.0 : i === 3 ? 45.0 : 0,
+        ]
+      );
+      await tx.query(
+        `INSERT INTO room_service_requests (hotel_id, service_request_id, room_id, guest_id, category, items_summary, priority, assigned_employee_id, status, charge_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [
+          hotelId,
+          srRes.rows[0].id,
+          allRooms[i].id,
+          guestIds[i],
+          srCategories[i] === 'concierge' ? 'other' : srCategories[i],
+          [
+            'Extra warm Egyptian cotton bath sheets & Acqua Botanica kit',
+            'Midnight Wagyu Tenderloin & Saffron Citrus Elixir',
+            'Evening turndown refresh & lavender pillow mist',
+            'Express dinner jacket steaming before 19:30 gala',
+            'Private Geneva lake boat charter & champagne hamper',
+            'Smart drapery calibration check',
+          ][i],
+          i % 2 === 0 ? 'high' : 'normal',
+          i === 1 ? employeeMap.get('EMP-005')! : employeeMap.get('EMP-010')!,
+          srStatuses[i],
+          i === 1 ? 112.0 : i === 3 ? 45.0 : 0,
+        ]
+      );
+    }
 
-    // 12. Housekeeping Tasks & Checklists
-    const hkTask = await tx.query<{ id: string }>(
-      `INSERT INTO housekeeping_tasks (hotel_id, room_id, task_type, priority, status, assigned_to, scheduled_date, notes)
-       VALUES ($1, $2, 'turnover', 'high', 'dirty', $3, $4, 'VIP arrival scheduled at 15:00') RETURNING id`,
-      [hotelId, allRooms[37].id, employeeMap.get('EMP-010')!, todayStr]
-    );
-    await tx.query(
-      `INSERT INTO housekeeping_tasks (hotel_id, room_id, task_type, priority, status, assigned_to, scheduled_date, notes)
-       VALUES ($1, $2, 'deep_clean', 'normal', 'in_progress', $3, $4, 'Refresh minibar and cedar dressing room')`,
-      [hotelId, allRooms[39].id, employeeMap.get('EMP-018')!, todayStr]
-    );
-    await tx.query(
-      `INSERT INTO housekeeping_checklists (task_id, item_label, is_completed) VALUES
-       ($1, 'Strip & replace 600TC Belgian cotton linens', false),
-       ($1, 'Sanitize Italian travertine bath & brass fixtures', false),
-       ($1, 'Replenish Nespresso bar & Acqua Botanica amenities', false),
-       ($1, 'Verify smart drapery & ambient dimming presets', false)`,
-      [hkTask.rows[0].id]
-    );
+    const laundryStatuses = ['requested', 'collected', 'processing', 'ready', 'delivered'] as const;
+    for (let i = 0; i < 5; i++) {
+      await tx.query(
+        `INSERT INTO laundry_requests (hotel_id, request_number, room_id, guest_id, items_json, total_items, total_amount, express_service, status, assigned_to)
+         VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10)`,
+        [
+          hotelId,
+          `LND-2026-00${i + 1}`,
+          allRooms[i].id,
+          guestIds[i],
+          JSON.stringify([{ item: 'Silk Dress Shirt / Suit Pressing', qty: 2 + i, price: 18 }]),
+          2 + i,
+          (2 + i) * 18 * (i % 2 === 0 ? 1.5 : 1),
+          i % 2 === 0,
+          laundryStatuses[i],
+          employeeMap.get('EMP-019')!,
+        ]
+      );
+    }
 
-    // 13. Maintenance Request
-    await tx.query(
-      `INSERT INTO maintenance_requests (hotel_id, request_number, room_id, equipment_name, location, issue_description, priority, status, reported_by, assigned_technician_id, estimated_cost)
-       VALUES ($1, 'MNT-2026-001', $2, 'Smart Climate Thermostat', 'Room 407 Master Salon', 'Touch panel calibration drift detected during pre-arrival inspection', 'high', 'in_progress', $3, $4, 185.00)`,
-      [hotelId, allRooms[41].id, adminUserId, employeeMap.get('EMP-014')!]
-    );
+    const transferTypes = ['airport_pickup', 'airport_dropoff', 'chauffeur_hourly', 'city_transfer', 'airport_pickup'] as const;
+    const transferStatuses = ['scheduled', 'dispatched', 'completed', 'scheduled', 'completed'] as const;
+    for (let i = 0; i < 5; i++) {
+      await tx.query(
+        `INSERT INTO transfer_bookings (hotel_id, guest_id, transfer_type, pickup_location, dropoff_location, flight_number, scheduled_at, vehicle_details, driver_name, driver_phone, charge_amount, status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz,'Mercedes-Maybach S680','Marc-Antoine Favre','+41 22 819 4220',$8,$9)`,
+        [
+          hotelId,
+          guestIds[i],
+          transferTypes[i],
+          i === 1 ? 'Grand Horizon Lobby' : 'Geneva International Airport (GVA)',
+          i === 1 ? 'Geneva International Airport (GVA)' : 'Grand Horizon Private Porte-Cochere',
+          `LX-${1400 + i}`,
+          `${addDays(today, i - 1)}T14:00:00Z`,
+          180 + i * 25,
+          transferStatuses[i],
+        ]
+      );
+    }
 
-    // 14. Spa Services, Appointments, Event Halls & Bookings
+    // 12. Housekeeping Tasks & Checklists (7 tasks across all workflow stages)
+    const hkSpecs = [
+      [37, 'turnover', 'high', 'dirty', 'EMP-010', 'VIP arrival scheduled at 15:00'],
+      [39, 'deep_clean', 'normal', 'in_progress', 'EMP-018', 'Refresh minibar and cedar dressing room'],
+      [35, 'daily_refresh', 'normal', 'assigned', 'EMP-019', 'Daily afternoon refresh & linen press'],
+      [36, 'inspection', 'high', 'inspection', 'EMP-009', 'Executive suite final supervisor inspection'],
+      [38, 'turndown', 'normal', 'clean', 'EMP-010', 'Evening turndown & aromatic mist prepared'],
+      [34, 'turnover', 'urgent', 'dirty', 'EMP-018', 'Same-day back-to-back turnaround'],
+      [33, 'inspection', 'low', 'ready', 'EMP-009', 'Ready for next diplomatic arrival'],
+    ] as const;
+    for (let idx = 0; idx < hkSpecs.length; idx++) {
+      const [rmIdx, tType, prio, hkStatus, empCode, note] = hkSpecs[idx];
+      const hkRes = await tx.query<{ id: string }>(
+        `INSERT INTO housekeeping_tasks (hotel_id, room_id, task_type, priority, status, assigned_to, scheduled_date, notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [hotelId, allRooms[rmIdx].id, tType, prio, hkStatus, employeeMap.get(empCode)!, todayStr, note]
+      );
+      if (idx === 0) {
+        await tx.query(
+          `INSERT INTO housekeeping_checklists (task_id, item_label, is_completed) VALUES
+           ($1, 'Strip & replace 600TC Belgian cotton linens', false),
+           ($1, 'Sanitize Italian travertine bath & brass fixtures', false),
+           ($1, 'Replenish Nespresso bar & Acqua Botanica amenities', false),
+           ($1, 'Verify smart drapery & ambient dimming presets', false)`,
+          [hkRes.rows[0].id]
+        );
+      }
+    }
+
+    // 13. Maintenance Requests (6) & Maintenance Records (5)
+    const mntSpecs = [
+      ['MNT-2026-001', 41, 'Smart Climate Thermostat', 'Room 408 Master Salon', 'Touch panel calibration drift detected during pre-arrival inspection', 'high', 'in_progress', 'EMP-014', 185.00, 0, null],
+      ['MNT-2026-002', 14, 'Travertine Rain Shower Valve', 'Room 203 Bath Suite', 'Thermostatic mixer pressure fluctuation reported', 'normal', 'assigned', 'EMP-022', 140.00, 0, 'Inspected mixer cartridge and ordered seal kit'],
+      ['MNT-2026-003', 28, 'Motorized Blackout Drapery Track', 'Room 305 Terrace', 'Silent curtain motor requires limit-switch reset', 'low', 'reported', 'EMP-014', 90.00, 0, 'Initial diagnostic logged'],
+      ['MNT-2026-004', 47, 'Limestone Hearth Flue Damper', 'Room 601 Presidential Salon', 'Annual preventive chimney draft certification', 'high', 'completed', 'EMP-014', 320.00, 310.00, 'Cleaned flue, calibrated damper actuator, passed safety test'],
+      ['MNT-2026-005', null, 'Thermal Pool Heat Exchanger', 'Subterranean Spa Wing B1', 'Secondary pump bearing vibration threshold check', 'critical', 'waiting_for_parts', 'EMP-022', 640.00, 220.00, 'Isolated secondary loop; replacement SKF bearing in transit'],
+      ['MNT-2026-006', 8, 'Nespresso Brass Built-In Unit', 'Room 109 Courtyard', 'Descale cycle and pressure pump replacement', 'normal', 'completed', 'EMP-022', 110.00, 95.00, 'Replaced solenoid pump and ran calibration brew'],
+    ] as const;
+    for (const [reqNo, rmIdx, eq, loc, desc, prio, mStatus, empCode, est, act, actionTaken] of mntSpecs) {
+      const mRes = await tx.query<{ id: string }>(
+        `INSERT INTO maintenance_requests (hotel_id, request_number, room_id, equipment_name, location, issue_description, priority, status, reported_by, assigned_technician_id, estimated_cost, actual_cost)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+        [hotelId, reqNo, rmIdx !== null ? allRooms[rmIdx].id : null, eq, loc, desc, prio, mStatus, adminUserId, employeeMap.get(empCode)!, est, act]
+      );
+      if (actionTaken) {
+        await tx.query(
+          `INSERT INTO maintenance_records (maintenance_request_id, action_taken, cost, parts_used, recorded_by)
+           VALUES ($1,$2,$3,'OEM hospitality spare kit',$4)`,
+          [mRes.rows[0].id, actionTaken, act || est, adminUserId]
+        );
+      }
+    }
+
+    // 14. Spa Services (6), Spa Appointments (6), Event Halls (5) & Event Bookings (6)
     const spaServicesSeed = [
       ['Thermal Rituals', 'Alpine Basalt Hot Stone Ceremony', 'alpine-hot-stone', '90-minute warmed river basalt stone therapy melting muscular tension with cedarwood essential oils.', 90, 240, '/images/spa-sanctuary.jpg'],
       ['Facial Atelier', '24K Champagne Gold Cellular Lift', 'gold-cellular-lift', 'Restorative cryo-sculpting facial infused with Swiss botanical peptides and micro-gold serum.', 75, 290, '/images/spa-sanctuary.jpg'],
       ['Couples Sanctuary', 'Private Thermal Suite & Hammam', 'private-thermal-hammam', 'Two-hour private thermal steam, mineral plunge, and aromatherapy massage for two.', 120, 480, '/images/pool-thermal.jpg'],
       ['Holistic Massage', 'Deep Architectural Recovery Massage', 'deep-recovery-massage', 'Precision myofascial bodywork tailored for long-haul travelers.', 60, 195, '/images/spa-sanctuary.jpg'],
+      ['Hydrotherapy', 'Swiss Glacial Hydrotherapy Circuit', 'glacial-hydrotherapy-circuit', 'Contrast vitality pool immersion, eucalyptus steam chamber, and cold alpine mist walk.', 60, 165, '/images/pool-thermal.jpg'],
+      ['Body Atelier', 'Himalayan Pink Salt & Cedar Polish', 'salt-cedar-body-polish', 'Mineralizing exfoliation followed by warm shea and Swiss pine body wrap.', 75, 225, '/images/spa-sanctuary.jpg'],
     ] as const;
 
     const spaIds: string[] = [];
@@ -1087,25 +1353,49 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
       spaIds.push(sRes.rows[0].id);
     }
 
-    await tx.query(
-      `INSERT INTO spa_appointments (hotel_id, appointment_number, spa_service_id, guest_id, customer_name, customer_email, therapist_id, appointment_date, start_time, end_time, status, price_snapshot)
-       VALUES ($1, 'SPA-2026-001', $2, $3, 'Sophia Kensington', 'guest@grandhorizonhotel.com', $4, $5, '16:00', '17:30', 'confirmed', 240.00)`,
-      [hotelId, spaIds[0], guestIds[0], employeeMap.get('EMP-021')!, addDays(today, 1)]
-    );
+    const spaApptsSeed = [
+      ['SPA-2026-001', 0, 0, 'Sophia Kensington', 'guest@grandhorizonhotel.com', 'EMP-021', 1, '16:00', '17:30', 'confirmed', 240.00],
+      ['SPA-2026-002', 1, 1, 'Alexander Vonder', 'guest.2@example.com', 'EMP-025', 1, '10:30', '11:45', 'booked', 290.00],
+      ['SPA-2026-003', 2, 2, 'Elena Al-Fayed', 'guest.3@example.com', 'EMP-015', 0, '14:00', '16:00', 'in_progress', 480.00],
+      ['SPA-2026-004', 3, 3, 'Marcus Beaumont', 'guest.4@example.com', 'EMP-021', -1, '12:00', '13:00', 'completed', 195.00],
+      ['SPA-2026-005', 4, 4, 'Layla Lindqvist', 'guest.5@example.com', 'EMP-025', 2, '18:30', '19:30', 'confirmed', 165.00],
+      ['SPA-2026-006', 5, 5, 'Tariq Qureshi', 'guest.6@example.com', 'EMP-021', 3, '11:00', '12:15', 'cancelled', 225.00],
+    ] as const;
+    for (const [no, svcIdx, gIdx, cName, cEmail, empCode, dOff, sTime, eTime, sStatus, price] of spaApptsSeed) {
+      await tx.query(
+        `INSERT INTO spa_appointments (hotel_id, appointment_number, spa_service_id, guest_id, customer_name, customer_email, therapist_id, appointment_date, start_time, end_time, status, price_snapshot)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [hotelId, no, spaIds[svcIdx], guestIds[gIdx], cName, cEmail, employeeMap.get(empCode)!, addDays(today, dOff), sTime, eTime, sStatus, price]
+      );
+    }
 
     const hallRes = await tx.query<{ id: string }>(
       `INSERT INTO event_halls (hotel_id, name, slug, capacity, area_sqm, base_rate, amenities, image_url)
        VALUES
        ($1, 'The Sovereign Grand Ballroom', 'sovereign-ballroom', 320, 580, 8500.00, ARRAY['Crystal Chandeliers', 'Bespoke Acoustic Array', 'Private Bridal Salon', 'Valet Arrival'], '/images/banquet-hall.jpg'),
-       ($1, 'Lakeview Diplomatic Boardroom', 'diplomatic-boardroom', 40, 120, 2800.00, ARRAY['4K Dual Laser Projection', 'Walnut Conference Table', 'Private Espresso Bar'], '/images/hotel-lobby.jpg')
+       ($1, 'Lakeview Diplomatic Boardroom', 'diplomatic-boardroom', 40, 120, 2800.00, ARRAY['4K Dual Laser Projection', 'Walnut Conference Table', 'Private Espresso Bar'], '/images/hotel-lobby.jpg'),
+       ($1, 'Cypress Garden Glass Pavilion', 'cypress-pavilion', 150, 310, 5200.00, ARRAY['Retractable Glass Conservatory', 'Private Champagne Terrace', 'Floral Rigging'], '/images/restaurant-lounge.jpg'),
+       ($1, 'Geneva Velvet Private Salon', 'geneva-velvet-salon', 24, 75, 1900.00, ARRAY['Limestone Hearth', 'Dedicated Sommelier', 'Acoustic Isolation'], '/images/restaurant-interior.jpg'),
+       ($1, 'Penthouse Sky Observatory', 'penthouse-sky-observatory', 90, 220, 6400.00, ARRAY['Panoramic Lake Terrace', 'Bespoke DJ Console', 'Private Elevator'], '/images/hero-suite.jpg')
        RETURNING id`,
       [hotelId]
     );
-    await tx.query(
-      `INSERT INTO event_bookings (hotel_id, booking_number, hall_id, organizer_name, organizer_email, organizer_phone, event_type, package_name, event_date, start_time, end_time, guest_count, total_amount, paid_amount, status)
-       VALUES ($1, 'EVT-2026-001', $2, 'Helvetia Wealth Forum', 'events@helvetiaforum.ch', '+41 22 900 3311', 'corporate', 'Executive Gala & 4-Course Dining', $3, '18:00', '23:00', 180, 18500.00, 9250.00, 'confirmed')`,
-      [hotelId, hallRes.rows[0].id, addDays(today, 12)]
-    );
+    const hallIds = hallRes.rows.map((r) => r.id);
+    const eventSeeds = [
+      ['EVT-2026-001', 0, 'Helvetia Wealth Forum', 'events@helvetiaforum.ch', '+41 22 900 3311', 'corporate', 'Executive Gala & 4-Course Dining', 12, '18:00', '23:00', 180, 18500.00, 9250.00, 'confirmed'],
+      ['EVT-2026-002', 2, 'Ashworth-Beaumont Wedding', 'celebrations@ashworth.co.uk', '+44 20 7946 0210', 'wedding', 'Imperial Conservatory Reception', 25, '16:00', '23:30', 140, 24000.00, 12000.00, 'confirmed'],
+      ['EVT-2026-003', 1, 'Nordic Biotech Advisory Board', 'board@nordicbiotech.se', '+46 8 5012 4400', 'conference', 'Full-Day Executive Briefing', 6, '08:30', '17:30', 32, 4600.00, 4600.00, 'confirmed'],
+      ['EVT-2026-004', 4, 'Maison Horlogerie Launch Soiree', 'press@horlogerie-gva.ch', '+41 22 710 8820', 'gala', 'Twilight Terrace Cocktail Showcase', 18, '19:30', '23:55', 85, 14200.00, 3550.00, 'inquiry'],
+      ['EVT-2026-005', 3, 'Embassy Diplomatic Dinner', 'protocol@diplomatic-mission.org', '+41 22 749 1000', 'private_dining', 'Seven-Course Sommelier Tasting', -5, '19:00', '22:30', 20, 5800.00, 5800.00, 'completed'],
+      ['EVT-2026-006', 0, 'Swiss Philanthropy Foundation Ball', 'gala@swissphilanthropy.ch', '+41 22 880 5500', 'gala', 'Black-Tie Charity Auction Dinner', 40, '18:30', '23:55', 260, 31500.00, 7875.00, 'confirmed'],
+    ] as const;
+    for (const [no, hIdx, org, email, phone, eType, pkg, dOff, sTime, eTime, guestsCnt, tot, paid, eStatus] of eventSeeds) {
+      await tx.query(
+        `INSERT INTO event_bookings (hotel_id, booking_number, hall_id, organizer_name, organizer_email, organizer_phone, event_type, package_name, event_date, start_time, end_time, guest_count, total_amount, paid_amount, status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        [hotelId, no, hallIds[hIdx], org, email, phone, eType, pkg, addDays(today, dOff), sTime, eTime, guestsCnt, tot, paid, eStatus]
+      );
+    }
 
     // 15. Expenses (for realistic Profit & Loss calculation!)
     const expSeed = [
@@ -1123,17 +1413,22 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
       );
     }
 
-    // 16. Reviews, Special Offers, News Articles & Notifications
+    // 16. Reviews (7), Offers (5), News (5), Notifications (16), Audit Logs (8), Inquiries (5), Subscribers (5)
     const reviewSeeds = [
-      ['Lady Victoria Ashworth', 5, 'Unrivaled quiet luxury overlooking the lake', 'From the private chauffeur pickup to the warm stone hearth in our Executive Suite, every detail whispers effortless taste. L\'Horizon dining alone merits a return journey.'],
-      ['Dr. Tariq Al-Sulaiman', 5, 'Immaculate discretion and sublime culinary craft', 'The Royal Saffron Biryani and evening turndown service felt genuinely thoughtful. The staff anticipated every preference without ever intruding.'],
-      ['Jean-Baptiste Moreau', 5, 'Architecture that calms the spirit', 'The dark walnut and warm ivory palette creates a restorative cocoon. The thermal basalt pool at twilight is unforgettable.'],
-    ];
-    for (const [rName, rating, title, comment] of reviewSeeds) {
+      ['Lady Victoria Ashworth', 5, 'Unrivaled quiet luxury overlooking the lake', 'From the private chauffeur pickup to the warm stone hearth in our Executive Suite, every detail whispers effortless taste. L\'Horizon dining alone merits a return journey.', true, true],
+      ['Dr. Tariq Al-Sulaiman', 5, 'Immaculate discretion and sublime culinary craft', 'The Royal Saffron Biryani and evening turndown service felt genuinely thoughtful. The staff anticipated every preference without ever intruding.', true, true],
+      ['Jean-Baptiste Moreau', 5, 'Architecture that calms the spirit', 'The dark walnut and warm ivory palette creates a restorative cocoon. The thermal basalt pool at twilight is unforgettable.', true, true],
+      ['Claire & Henrik Lindholm', 5, 'Private thermal hammam exceeded every expectation', 'Our couples sanctuary session followed by room service breakfast on the terrace was pure serenity.', true, false],
+      ['Ambassador Mateo Silva', 4, 'Seamless diplomatic event hosting', 'The Sovereign Ballroom acoustics and private espresso service kept our entire summit running on schedule.', true, false],
+      ['Nadia El-Khoury', 5, 'Exemplary front desk & butler attentiveness', 'Early check-in after an overnight flight was handled effortlessly with warm cardamom kahwa waiting in our suite.', true, false],
+      ['Sebastian Weber', 5, 'Michelin-level charcoal wagyu & sommelier service', 'Best dinner in Geneva this season — the bone marrow brioche starter and A5 tenderloin were extraordinary.', false, false],
+    ] as const;
+    for (let idx = 0; idx < reviewSeeds.length; idx++) {
+      const [rName, rating, title, comment, pub, feat] = reviewSeeds[idx];
       await tx.query(
         `INSERT INTO reviews (hotel_id, guest_id, reviewer_name, rating, title, comment, is_published, is_featured)
-         VALUES ($1,$2,$3,$4,$5,$6,true,true)`,
-        [hotelId, guestIds[0], rName, rating, title, comment]
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [hotelId, guestIds[idx % guestIds.length], rName, rating, title, comment, pub, feat]
       );
     }
 
@@ -1142,7 +1437,9 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
        VALUES
        ($1, 'The Winter Sanctuary Escape', 'winter-sanctuary-escape', 'Save 20% + Complimentary Thermal Ritual', 'Reserve three or more consecutive nights in any Deluxe, Superior, or Suite residence and enjoy 20% off nightly rates alongside two 60-minute Thermal Sanctuary passes.', 'seasonal', 20.00, 'HORIZON20', $2, $3, '/images/spa-sanctuary.jpg', 'Valid on direct bookings. Subject to availability.'),
        ($1, 'Gastronomic Suite & Tasting Journey', 'gastronomic-suite-journey', 'Chef Tasting Dinner for Two Included', 'Pair a Junior or Presidential Suite stay with Chef Laurent Moreau''s five-course tasting menu at L''Horizon Signature Dining and chauffeured airport arrival.', 'package', 15.00, 'GOURMET15', $2, $3, '/images/restaurant-interior.jpg', 'Includes breakfast daily and tasting dinner once per stay.'),
-       ($1, 'Royal Courtyard Weekend Retreat', 'courtyard-weekend-retreat', 'Complimentary Late Check-out & Breakfast', 'Unwind across Friday to Sunday with artisanal morning breakfast service and guaranteed 15:00 late departure.', 'dining', 10.00, 'WEEKEND10', $2, $3, '/images/hotel-lobby.jpg', 'Applicable Friday through Sunday.')`,
+       ($1, 'Royal Courtyard Weekend Retreat', 'courtyard-weekend-retreat', 'Complimentary Late Check-out & Breakfast', 'Unwind across Friday to Sunday with artisanal morning breakfast service and guaranteed 15:00 late departure.', 'dining', 10.00, 'WEEKEND10', $2, $3, '/images/hotel-lobby.jpg', 'Applicable Friday through Sunday.'),
+       ($1, 'Thermal Wellness & Hydrotherapy Immersion', 'thermal-wellness-immersion', '25% Off Spa Rituals on Midweek Stays', 'Book Tuesday through Thursday to receive 25% privilege across all Alpine Basalt Stone and 24K Cellular Lift therapies.', 'spa', 25.00, 'THERMAL25', $2, $3, '/images/pool-thermal.jpg', 'Valid Tuesday–Thursday with confirmed room booking.'),
+       ($1, 'Executive Extended Residence Privilege', 'executive-extended-residence', 'Complimentary Airport Chauffeur & Laundry', 'Stays of five nights or longer in Executive or Junior Suites include round-trip Mercedes-Maybach airport transfers and complimentary valet pressing.', 'seasonal', 18.00, 'EXEC18', $2, $3, '/images/room-executive.jpg', 'Minimum 5-night consecutive stay.')`,
       [hotelId, addDays(today, -10), addDays(today, 120)]
     );
 
@@ -1151,16 +1448,77 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
        VALUES
        ($1, 'Grand Horizon Unveils the Refurbished Thermal Basalt Sanctuary', 'thermal-basalt-sanctuary-unveiled', 'Our subterranean spa expansion introduces mineral vitality pools, cedar saunas, and bespoke Swiss cellular rituals.', 'Designed by Milanese stone artisans, the newly expanded Thermal Sanctuary invites guests into hushed basalt chambers illuminated by floating candlelight. Featuring private couples suites, cryo-botanical facials, and herbal kahwa lounges, wellness at Grand Horizon enters a new era.', 'Wellness', '/images/spa-sanctuary.jpg', 'Isabelle Chen'),
        ($1, 'Autumn-Winter Tasting Menu Debuts at L''Horizon Signature Dining', 'autumn-winter-tasting-menu', 'Chef Laurent Moreau presents a seven-act celebration of A5 Wagyu, wild morels, and alpine saffron.', 'Celebrating provenance and charcoal precision, our new seasonal tasting journey unites European classical sauces with smoky subcontinental spice reductions crafted over aged oak embers.', 'Culinary', '/images/dish-steak.jpg', 'Chef Laurent Moreau'),
-       ($1, 'Hosting Diplomatic Galas in the Sovereign Ballroom', 'sovereign-ballroom-galas', 'Inside our bespoke event architecture engineered for candlelit banquets and executive summits.', 'With hand-blown champagne glass chandeliers, concealed acoustic tuning, and dedicated valet arrival, the Sovereign Ballroom adapts seamlessly from 300-guest galas to intimate diplomatic roundtables.', 'Events', '/images/banquet-hall.jpg', 'Grand Horizon Editorial')`,
+       ($1, 'Hosting Diplomatic Galas in the Sovereign Ballroom', 'sovereign-ballroom-galas', 'Inside our bespoke event architecture engineered for candlelit banquets and executive summits.', 'With hand-blown champagne glass chandeliers, concealed acoustic tuning, and dedicated valet arrival, the Sovereign Ballroom adapts seamlessly from 300-guest galas to intimate diplomatic roundtables.', 'Events', '/images/banquet-hall.jpg', 'Grand Horizon Editorial'),
+       ($1, 'Lakeview Chauffeur Fleet Adds Custom Electric Maybachs', 'electric-maybach-chauffeur-fleet', 'Zero-emission private Geneva Airport transfers now operate around the clock for Suite residents.', 'Every Junior and Presidential Suite reservation includes seamless tarmac-to-portico concierge arrivals in whispered electric comfort.', 'Hospitality', '/images/hotel-exterior.jpg', 'Julian Vance'),
+       ($1, 'The Brass Courtyard Introduces Late-Night Charcoal & Kahwa Service', 'brass-courtyard-late-night', 'Enjoy saffron dum biryani, copper-wok karahi, and spiced cardamom kahwa until 01:00 daily.', 'Inspired by royal heritage hospitality, the Courtyard Pavilion extends charcoal grill and artisanal elixir service into the late evening hours.', 'Culinary', '/images/dish-biryani.jpg', 'Chef Tariq Mahmood')`,
+      [hotelId]
+    );
+
+    const roleNotifs: Array<[string, string, string, string, string]> = [
+      ['super_admin', 'reservation', '8 Arrivals Scheduled Today', 'Front desk has 8 confirmed VIP and standard check-ins prepared for today.', '/admin/front-desk'],
+      ['super_admin', 'inventory', 'Low Stock Alert: 4 Vault Items', 'Black Perigord Truffles and Saffron Elixir Base have crossed reorder thresholds.', '/admin/inventory'],
+      ['hotel_owner', 'payment', 'Monthly Revenue Milestone Reached', 'Collected folio & dining revenue exceeded forecast across all 6 suite categories.', '/admin/reports?tab=financial'],
+      ['hotel_manager', 'housekeeping', '2 Suites Ready for VIP Inspection', 'Rooms 402 and 403 completed deep cleaning and await final sign-off.', '/admin/housekeeping'],
+      ['receptionist', 'reservation', 'VIP Early Arrival — Room 101', 'Sophia Kensington requested feather pillows and 13:00 early check-in.', '/admin/front-desk'],
+      ['front_desk_supervisor', 'reservation', 'Today Arrivals & Departures Ready', 'All registration cards and key encoders verified for afternoon wave.', '/admin/reservations'],
+      ['restaurant_manager', 'kitchen', 'Evening Tasting Reservations Full', 'L\'Horizon Signature Dining is at 92% capacity for the 20:00 seating.', '/admin/restaurant'],
+      ['waiter', 'kitchen', 'Table T-02 Order Ready for Service', 'Kitchen marked ORD-202604 ready at the pass.', '/admin/pos'],
+      ['cashier', 'payment', '5 Open POS Tickets Pending Settlement', 'Tables T-01 through T-04 await folio link or card settlement.', '/admin/pos'],
+      ['kitchen_manager', 'inventory', 'Truffle Stock Below 5 kg Threshold', 'Review recipe consumption and PO-2026-001 replenishment.', '/admin/kitchen'],
+      ['kitchen_staff', 'kitchen', 'Rush Order ORD-202601 Received', 'Table T-01 priority order awaits acceptance on Kitchen Display.', '/admin/kitchen'],
+      ['housekeeping_manager', 'housekeeping', 'Urgent Turnover — Room 405', 'Back-to-back VIP departure requires immediate attendant dispatch.', '/admin/housekeeping'],
+      ['housekeeping_staff', 'housekeeping', 'Room 402 Checklist Assigned', 'Strip linens and replenish Acqua Botanica amenities.', '/admin/housekeeping'],
+      ['accountant', 'payment', 'Payroll & 5 Expenses Ready for Review', 'Monthly salary batch and utility invoices posted to the ledger.', '/admin/billing'],
+      ['hr_manager', 'system', '3 Pending Leave Requests', 'Staff annual leave applications require manager approval.', '/admin/attendance'],
+      ['inventory_manager', 'inventory', 'PO-2026-004 Expected Delivery', 'Swiss Pure Eco Cleaning shipment scheduled for Vault B1 intake.', '/admin/purchases'],
+      ['maintenance_staff', 'maintenance', 'Critical Thermal Pump Work Order', 'MNT-2026-005 awaiting SKF bearing installation in Spa Wing B1.', '/admin/maintenance'],
+      ['spa_manager', 'system', '6 Thermal Ritual Bookings Scheduled', 'Private Thermal Suite & Hammam guest arrives at 14:00.', '/admin/spa'],
+    ];
+    for (const [tRole, nType, title, msg, link] of roleNotifs) {
+      const targetProfileId = userIdByRole.get(tRole) || adminUserId;
+      await tx.query(
+        `INSERT INTO notifications (hotel_id, user_id, target_role, type, title, message, link)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [hotelId, targetProfileId, tRole, nType, title, msg, link]
+      );
+    }
+
+    const auditSeeds = [
+      [adminUserId, 'SYSTEM_BOOTSTRAP', 'hotel', hotelId, { status: 'initialized' }],
+      [userIdByRole.get('receptionist')!, 'CHECK_IN_COMPLETED', 'room', allRooms[0].id, { roomNumber: allRooms[0].roomNumber }],
+      [userIdByRole.get('waiter')!, 'POS_ORDER_DISPATCHED', 'order', 'ORD-202601', { table: 'T-01' }],
+      [userIdByRole.get('kitchen_staff')!, 'KDS_STATUS_UPDATED', 'kitchen_order', 'ORD-202602', { status: 'accepted' }],
+      [userIdByRole.get('housekeeping_manager')!, 'HOUSEKEEPING_ASSIGNED', 'room', allRooms[37].id, { attendant: 'EMP-010' }],
+      [userIdByRole.get('accountant')!, 'EXPENSE_APPROVED', 'expense', 'EXP-2026-004', { amount: 2950 }],
+      [userIdByRole.get('inventory_manager')!, 'PO_ISSUED', 'purchase_order', 'PO-2026-004', { supplier: 'Swiss Pure Eco Cleaning' }],
+      [userIdByRole.get('spa_manager')!, 'SPA_APPOINTMENT_CONFIRMED', 'spa_appointment', 'SPA-2026-001', { time: '16:00' }],
+    ] as const;
+    for (const [actorId, act, eType, eId, payload] of auditSeeds) {
+      await tx.query(
+        `INSERT INTO audit_logs (hotel_id, user_id, action, entity_type, entity_id, new_values)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb)`,
+        [hotelId, actorId, act, eType, String(eId), JSON.stringify(payload)]
+      );
+    }
+
+    await tx.query(
+      `INSERT INTO contact_inquiries (hotel_id, name, email, phone, subject, message, status) VALUES
+       ($1, 'Lady Eleanor Vance', 'eleanor.vance@example.com', '+44 20 7946 0101', 'Private Presidential Suite Buyout', 'Inquiring about booking all three Penthouse suites for a diplomatic delegation in June.', 'new'),
+       ($1, 'Marc-Olivier Dubois', 'mo.dubois@geneva-private.ch', '+41 22 810 4422', 'Sovereign Ballroom Charity Gala', 'Requesting seasonal banquet tasting menus for 240 guests.', 'in_review'),
+       ($1, 'Dr. Amina Patel', 'amina.patel@example.com', '+971 50 482 1190', 'Thermal Sanctuary Couples Retreat', 'Can we reserve the Private Thermal Suite after 19:00?', 'replied'),
+       ($1, 'Kenji Takahashi', 'k.takahashi@tokyo-capital.jp', '+81 3 5550 1920', 'Airport Chauffeur & Early Arrival', 'Flight LX161 lands at 07:15; please confirm Maybach transfer.', 'replied'),
+       ($1, 'Sofia Rossi', 'sofia.rossi@atelier-milano.it', '+39 02 994 8811', 'Dietary Allergen Menu Request', 'Checking gluten-free and dairy-free options for Chef Laurent tasting menu.', 'new')`,
       [hotelId]
     );
 
     await tx.query(
-      `INSERT INTO notifications (hotel_id, user_id, target_role, type, title, message, link) VALUES
-       ($1, $2, 'super_admin', 'reservation', '8 Arrivals Scheduled Today', 'Front desk has 8 confirmed VIP and standard check-ins prepared for today.', '/admin/front-desk'),
-       ($1, $2, 'super_admin', 'inventory', 'Low Stock Alert: 4 Vault Items', 'Black Perigord Truffles and Saffron Elixir Base have crossed reorder thresholds.', '/admin/inventory'),
-       ($1, $2, 'kitchen_staff', 'kitchen', 'Rush Order ORD-202601 Received', 'Table T-01 priority order awaits acceptance on Kitchen Display.', '/admin/kitchen')`,
-      [hotelId, adminUserId]
+      `INSERT INTO newsletter_subscribers (hotel_id, email, full_name) VALUES
+       ($1, 'concierge.circle1@example.com', 'Lady Victoria Ashworth'),
+       ($1, 'concierge.circle2@example.com', 'Dr. Tariq Al-Sulaiman'),
+       ($1, 'concierge.circle3@example.com', 'Jean-Baptiste Moreau'),
+       ($1, 'concierge.circle4@example.com', 'Sophia Kensington'),
+       ($1, 'concierge.circle5@example.com', 'Henrik Lindholm')`,
+      [hotelId]
     );
 
     return {
@@ -1179,7 +1537,8 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
 }
 
 if (require.main === module) {
-  seedDatabase()
+  const force = process.argv.includes('--force');
+  seedDatabase({ force })
     .then((res) => {
       console.log('Seed complete:', JSON.stringify(res));
       process.exit(0);

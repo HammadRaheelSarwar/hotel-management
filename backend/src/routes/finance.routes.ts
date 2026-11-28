@@ -34,6 +34,85 @@ router.get(
   })
 );
 
+router.post(
+  '/invoices',
+  requireAuth,
+  requirePermission('billing:write', 'front_desk:manage'),
+  asyncHandler(async (req, res) => {
+    const body = z
+      .object({
+        guestId: z.string().uuid(),
+        reservationId: z.string().uuid().optional(),
+        taxPercent: z.number().min(0).max(50).default(12),
+        notes: z.string().optional(),
+        items: z
+          .array(
+            z.object({
+              description: z.string().min(2),
+              category: z.string().default('service'),
+              quantity: z.number().positive(),
+              unitPrice: z.number().nonnegative(),
+            })
+          )
+          .min(1),
+      })
+      .parse(req.body);
+
+    const created = await withTransaction(async (tx) => {
+      const subtotal = Math.round(
+        body.items.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0) * 100
+      ) / 100;
+      const taxAmount = Math.round(subtotal * (body.taxPercent / 100) * 100) / 100;
+      const totalAmount = Math.round((subtotal + taxAmount) * 100) / 100;
+      const invNumber = `INV-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
+
+      const invRes = await tx.query<{ id: string; invoice_number: string; total_amount: string }>(
+        `INSERT INTO invoices (
+          hotel_id, invoice_number, reservation_id, guest_id, status,
+          subtotal, discount_amount, tax_amount, total_amount, paid_amount, balance_due, notes, created_by
+        ) VALUES ($1,$2,$3,$4,'issued',$5,0,$6,$7,0,$7,$8,$9) RETURNING *`,
+        [
+          req.user!.hotelId,
+          invNumber,
+          body.reservationId || null,
+          body.guestId,
+          subtotal,
+          taxAmount,
+          totalAmount,
+          body.notes || null,
+          req.user!.id,
+        ]
+      );
+      const invoice = invRes.rows[0];
+
+      for (const item of body.items) {
+        const lineSub = Math.round(item.quantity * item.unitPrice * 100) / 100;
+        const lineTax = Math.round(lineSub * (body.taxPercent / 100) * 100) / 100;
+        const lineTot = Math.round((lineSub + lineTax) * 100) / 100;
+        await tx.query(
+          `INSERT INTO invoice_items (invoice_id, description, category, quantity, unit_price, discount_amount, tax_amount, total_amount)
+           VALUES ($1,$2,$3,$4,$5,0,$6,$7)`,
+          [invoice.id, item.description, item.category, item.quantity, item.unitPrice, lineTax, lineTot]
+        );
+      }
+
+      return invoice;
+    });
+
+    await recordAuditLog({
+      hotelId: req.user!.hotelId,
+      userId: req.user!.id,
+      action: 'CREATE_INVOICE',
+      entityType: 'invoice',
+      entityId: String(created.id),
+      newValues: { invoiceNumber: created.invoice_number, totalAmount: created.total_amount },
+      req,
+    });
+
+    res.status(201).json({ success: true, data: created });
+  })
+);
+
 router.get(
   '/invoices/:id',
   requireAuth,

@@ -167,7 +167,7 @@ export function EventsAdminPage() {
 export function ReviewsAdminPage() {
   const { data: reviews = [], refetch } = useQuery({
     queryKey: ['admin-reviews'],
-    queryFn: () => apiRequest<Array<{ id: string; reviewer_name: string; rating: number; title: string; comment: string; is_published: boolean; staff_reply: string | null }>>('/reviews'),
+    queryFn: () => apiRequest<Array<{ id: string; reviewer_name: string; rating: number; title: string; comment: string; is_published: boolean; is_featured?: boolean; staff_reply: string | null }>>('/reviews'),
   });
 
   const replyReview = async (id: string) => {
@@ -178,18 +178,36 @@ export function ReviewsAdminPage() {
     refetch();
   };
 
+  const toggleReview = async (id: string, patch: { isPublished?: boolean; isFeatured?: boolean }, msg: string) => {
+    await apiRequest(`/reviews/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
+    toast.success(msg);
+    refetch();
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <p className="text-[10px] uppercase tracking-[0.26em] text-[#C4A16A]">Guest Reputation</p>
-        <h1 className="font-serif text-4xl text-[#292522] flex items-center gap-2"><Award className="w-7 h-7 text-[#C4A16A]" /> Customer Reviews</h1>
+        <h1 className="font-serif text-4xl text-[#292522] flex items-center gap-2"><Award className="w-7 h-7 text-[#C4A16A]" /> Customer Reviews ({reviews.length})</h1>
       </div>
       <div className="space-y-4">
         {reviews.map((r) => (
           <div key={r.id} className="bg-white border border-[#E8DFD1] p-6 space-y-2">
-            <div className="flex justify-between items-center">
-              <h2 className="font-serif text-2xl">{r.title} ({r.rating}/5 ★)</h2>
-              <Button size="sm" variant="outline" onClick={() => replyReview(r.id)}>Reply</Button>
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="font-serif text-2xl">{r.title} ({r.rating}/5 ★)</h2>
+                <Badge variant={r.is_published ? 'success' : 'danger'}>{r.is_published ? 'Published' : 'Hidden'}</Badge>
+                {r.is_featured && <Badge variant="gold">Featured</Badge>}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={() => toggleReview(r.id, { isPublished: !r.is_published }, r.is_published ? 'Review hidden' : 'Review published')}>
+                  {r.is_published ? 'Hide' : 'Publish'}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => toggleReview(r.id, { isFeatured: !r.is_featured }, r.is_featured ? 'Unfeatured' : 'Marked featured')}>
+                  {r.is_featured ? 'Unfeature' : 'Feature'}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => replyReview(r.id)}>Reply</Button>
+              </div>
             </div>
             <p className="text-xs text-[#514238]">{r.comment}</p>
             <p className="text-[11px] text-[#8D8983]">By {r.reviewer_name}</p>
@@ -209,6 +227,12 @@ export function NotificationsAdminPage() {
 
   const markAll = async () => {
     await apiRequest('/notifications/read-all', { method: 'POST' });
+    toast.success('All notifications marked read');
+    refetch();
+  };
+
+  const markOne = async (id: string) => {
+    await apiRequest(`/notifications/${id}/read`, { method: 'PATCH' });
     refetch();
   };
 
@@ -217,18 +241,23 @@ export function NotificationsAdminPage() {
       <div className="flex justify-between items-center">
         <div>
           <p className="text-[10px] uppercase tracking-[0.26em] text-[#C4A16A]">System Alerts</p>
-          <h1 className="font-serif text-4xl text-[#292522] flex items-center gap-2"><Bell className="w-7 h-7 text-[#C4A16A]" /> Notification Center</h1>
+          <h1 className="font-serif text-4xl text-[#292522] flex items-center gap-2"><Bell className="w-7 h-7 text-[#C4A16A]" /> Notification Center ({list.length})</h1>
         </div>
         <Button variant="outline" onClick={markAll}>Mark All Read</Button>
       </div>
       <div className="space-y-3">
         {list.map((n) => (
-          <div key={n.id} className={`border p-4 flex justify-between items-center ${n.is_read ? 'bg-white border-[#E8DFD1]' : 'bg-[#F6F2EB] border-[#C4A16A]'}`}>
+          <div key={n.id} className={`border p-4 flex justify-between items-center gap-3 ${n.is_read ? 'bg-white border-[#E8DFD1]' : 'bg-[#F6F2EB] border-[#C4A16A]'}`}>
             <div>
               <p className="font-semibold text-sm">{n.title}</p>
               <p className="text-xs text-[#514238]">{n.message}</p>
             </div>
-            <Badge variant={n.is_read ? 'default' : 'gold'}>{n.type}</Badge>
+            <div className="flex items-center gap-2 shrink-0">
+              <Badge variant={n.is_read ? 'default' : 'gold'}>{n.type}</Badge>
+              {!n.is_read && (
+                <Button size="sm" variant="outline" onClick={() => markOne(n.id)}>Mark Read</Button>
+              )}
+            </div>
           </div>
         ))}
       </div>
@@ -374,6 +403,7 @@ export function SettingsAdminPage() {
     tagline: '',
     email: '',
     phone: '',
+    address: '',
     taxRate: 12,
     serviceChargeRate: 5,
     earlyCheckInFee: 75,
@@ -389,6 +419,7 @@ export function SettingsAdminPage() {
         tagline: data.hotel.tagline,
         email: data.hotel.email,
         phone: data.hotel.phone,
+        address: data.hotel.address || '',
         taxRate: Number(data.settings.tax_rate),
         serviceChargeRate: Number(data.settings.service_charge_rate),
         earlyCheckInFee: Number(data.settings.early_check_in_fee),
@@ -418,6 +449,7 @@ export function SettingsAdminPage() {
           <div><Label>Tagline</Label><Input value={form.tagline} onChange={(e) => setForm({ ...form, tagline: e.target.value })} className="mt-1" /></div>
           <div><Label>Concierge Email</Label><Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="mt-1" /></div>
           <div><Label>Phone</Label><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="mt-1" /></div>
+          <div className="sm:col-span-2"><Label>Street Address</Label><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="mt-1" /></div>
           <div><Label>Hospitality Tax (%)</Label><Input type="number" step="0.5" value={form.taxRate} onChange={(e) => setForm({ ...form, taxRate: Number(e.target.value) })} className="mt-1" /></div>
           <div><Label>Service Charge (%)</Label><Input type="number" step="0.5" value={form.serviceChargeRate} onChange={(e) => setForm({ ...form, serviceChargeRate: Number(e.target.value) })} className="mt-1" /></div>
           <div><Label>Early Check-In Fee ($)</Label><Input type="number" value={form.earlyCheckInFee} onChange={(e) => setForm({ ...form, earlyCheckInFee: Number(e.target.value) })} className="mt-1" /></div>

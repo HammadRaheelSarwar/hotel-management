@@ -22,10 +22,29 @@ export function InventoryPage() {
   const [movType, setMovType] = useState<'receipt' | 'issue' | 'adjustment' | 'waste' | 'return'>('receipt');
   const [movQty, setMovQty] = useState(1);
   const [movReason, setMovReason] = useState('');
+  const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('');
+  const [lowOnly, setLowOnly] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [itemForm, setItemForm] = useState({
+    categoryId: '',
+    supplierId: '',
+    sku: '',
+    name: '',
+    unit: 'pcs',
+    currentStock: 25,
+    reorderLevel: 10,
+    unitCost: 15,
+    storageLocation: 'Main Vault A',
+  });
 
   const { data, refetch } = useQuery({
     queryKey: ['admin-inventory'],
     queryFn: () => apiRequest<InventoryPayload>('/inventory'),
+  });
+  const { data: suppliers = [] } = useQuery({
+    queryKey: ['admin-suppliers'],
+    queryFn: () => apiRequest<Array<{ id: string; name: string }>>('/suppliers'),
   });
 
   const submitMovement = async (e: React.FormEvent) => {
@@ -45,6 +64,34 @@ export function InventoryPage() {
     }
   };
 
+  const createItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/inventory', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...itemForm,
+          categoryId: itemForm.categoryId || data?.categories[0]?.id,
+          supplierId: itemForm.supplierId || suppliers[0]?.id,
+        }),
+      });
+      toast.success('Inventory SKU added');
+      setAddOpen(false);
+      setItemForm({ ...itemForm, sku: '', name: '' });
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to add inventory item');
+    }
+  };
+
+  const filteredItems = (data?.items || []).filter((i) => {
+    const q = search.trim().toLowerCase();
+    const matchQ = !q || i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q);
+    const matchCat = !catFilter || i.category_name === catFilter;
+    const matchLow = !lowOnly || i.is_low_stock;
+    return matchQ && matchCat && matchLow;
+  });
+
   const totalValuation = (data?.items || []).reduce((s, i) => s + Number(i.stock_valuation), 0);
 
   return (
@@ -54,19 +101,33 @@ export function InventoryPage() {
           <p className="text-[10px] uppercase tracking-[0.26em] text-[#C4A16A]">Vault &amp; Stock Control</p>
           <h1 className="font-serif text-4xl text-[#292522]">Inventory &amp; Movements</h1>
         </div>
-        <div className="bg-white border border-[#C4A16A]/50 px-5 py-2.5 text-right">
-          <p className="text-[10px] uppercase tracking-wider text-[#8D8983]">Total Inventory Valuation</p>
-          <p className="font-serif text-2xl text-[#292522]">{formatCurrency(totalValuation)}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="bg-white border border-[#C4A16A]/50 px-5 py-2 text-right">
+            <p className="text-[10px] uppercase tracking-wider text-[#8D8983]">Total Inventory Valuation</p>
+            <p className="font-serif text-2xl text-[#292522]">{formatCurrency(totalValuation)}</p>
+          </div>
+          <Button onClick={() => setAddOpen(true)}><Plus className="w-4 h-4" /> Add SKU</Button>
         </div>
       </div>
 
       <Tabs defaultValue="stock">
         <TabsList>
-          <TabsTrigger value="stock"><Package className="w-3.5 h-3.5 inline mr-1.5" /> Stock Items ({data?.items.length || 0})</TabsTrigger>
+          <TabsTrigger value="stock"><Package className="w-3.5 h-3.5 inline mr-1.5" /> Stock Items ({filteredItems.length})</TabsTrigger>
           <TabsTrigger value="movements"><ArrowDownUp className="w-3.5 h-3.5 inline mr-1.5" /> Movement Ledger ({data?.movements.length || 0})</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="stock">
+        <TabsContent value="stock" className="space-y-4">
+          <div className="bg-white border border-[#E8DFD1] p-4 flex flex-wrap items-center gap-3">
+            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search SKU or item name..." className="flex-1 min-w-[200px]" />
+            <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="h-10 border border-[#E8DFD1] bg-white px-3 text-xs">
+              <option value="">All Categories</option>
+              {(data?.categories || []).map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+            </select>
+            <label className="flex items-center gap-2 text-xs px-2 cursor-pointer">
+              <input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} className="accent-[#C4A16A]" />
+              <span>Low Stock Only</span>
+            </label>
+          </div>
           <div className="bg-white border border-[#E8DFD1]">
             <Table>
               <TableHeader>
@@ -80,7 +141,7 @@ export function InventoryPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(data?.items || []).map((i) => (
+                {filteredItems.map((i) => (
                   <TableRow key={i.id}>
                     <TableCell className="font-mono text-xs">{i.sku}</TableCell>
                     <TableCell className="font-medium">{i.name}</TableCell>
@@ -132,6 +193,36 @@ export function InventoryPage() {
           </div>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Add Inventory Item (SKU)</DialogTitle></DialogHeader>
+          <form onSubmit={createItem} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div><Label>SKU</Label><Input required value={itemForm.sku} onChange={(e) => setItemForm({ ...itemForm, sku: e.target.value })} className="mt-1" placeholder="SKU-X01" /></div>
+              <div><Label>Item Name</Label><Input required value={itemForm.name} onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })} className="mt-1" /></div>
+              <div>
+                <Label>Category</Label>
+                <select value={itemForm.categoryId || data?.categories[0]?.id || ''} onChange={(e) => setItemForm({ ...itemForm, categoryId: e.target.value })} className="w-full h-10 border border-[#E8DFD1] bg-white px-2 text-xs mt-1">
+                  {(data?.categories || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <Label>Supplier</Label>
+                <select value={itemForm.supplierId || suppliers[0]?.id || ''} onChange={(e) => setItemForm({ ...itemForm, supplierId: e.target.value })} className="w-full h-10 border border-[#E8DFD1] bg-white px-2 text-xs mt-1">
+                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </div>
+              <div><Label>Unit</Label><Input required value={itemForm.unit} onChange={(e) => setItemForm({ ...itemForm, unit: e.target.value })} className="mt-1" /></div>
+              <div><Label>Opening Stock</Label><Input type="number" step="0.01" required value={itemForm.currentStock} onChange={(e) => setItemForm({ ...itemForm, currentStock: Number(e.target.value) })} className="mt-1" /></div>
+              <div><Label>Reorder Level</Label><Input type="number" step="0.01" required value={itemForm.reorderLevel} onChange={(e) => setItemForm({ ...itemForm, reorderLevel: Number(e.target.value) })} className="mt-1" /></div>
+              <div><Label>Unit Cost ($)</Label><Input type="number" step="0.01" required value={itemForm.unitCost} onChange={(e) => setItemForm({ ...itemForm, unitCost: Number(e.target.value) })} className="mt-1" /></div>
+            </div>
+            <div><Label>Storage Location</Label><Input value={itemForm.storageLocation} onChange={(e) => setItemForm({ ...itemForm, storageLocation: e.target.value })} className="mt-1" /></div>
+            <Button type="submit" className="w-full">Save Inventory Item</Button>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(movTarget)} onOpenChange={(o) => !o && setMovTarget(null)}>
         <DialogContent>

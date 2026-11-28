@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Plus, BedDouble } from 'lucide-react';
+import { Plus, BedDouble, Search, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiRequest } from '@/services/api';
 import { formatCurrency } from '@/lib/utils';
@@ -12,12 +12,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 interface RoomRow {
   id: string;
   room_number: string;
+  room_type_id?: string;
   floor: number;
   wing: string;
   status: string;
   housekeeping_status: string;
   category_name: string;
   base_price: string;
+  notes?: string | null;
   active_reservation_number: string | null;
 }
 
@@ -46,7 +48,10 @@ const STATUS_BADGE: Record<string, 'success' | 'dark' | 'gold' | 'warning' | 'da
 
 export function RoomsManagementPage() {
   const [statusFilter, setStatusFilter] = useState('all');
+  const [search, setSearch] = useState('');
   const [addOpen, setAddOpen] = useState(false);
+  const [editRoom, setEditRoom] = useState<RoomRow | null>(null);
+  const [editForm, setEditForm] = useState({ roomNumber: '', roomTypeId: '', floor: 1, wing: '', notes: '' });
   const [form, setForm] = useState({ roomNumber: '', roomTypeId: '', floor: 1, wing: 'Lakeview Wing', notes: '' });
 
   const { data: rooms = [], refetch } = useQuery({
@@ -59,7 +64,51 @@ export function RoomsManagementPage() {
     queryFn: () => apiRequest<RoomTypeRow[]>('/room-types'),
   });
 
-  const filtered = rooms.filter((r) => statusFilter === 'all' || r.status === statusFilter);
+  const filtered = rooms.filter((r) => {
+    const matchesStatus = statusFilter === 'all' || r.status === statusFilter;
+    const q = search.trim().toLowerCase();
+    const matchesSearch = !q || r.room_number.toLowerCase().includes(q) || r.category_name.toLowerCase().includes(q) || (r.wing || '').toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const openEditRoom = (rm: RoomRow) => {
+    setEditRoom(rm);
+    setEditForm({
+      roomNumber: rm.room_number,
+      roomTypeId: rm.room_type_id || roomTypes.find((rt) => rt.name === rm.category_name)?.id || roomTypes[0]?.id || '',
+      floor: rm.floor,
+      wing: rm.wing || 'Main Wing',
+      notes: rm.notes || '',
+    });
+  };
+
+  const handleUpdateRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editRoom) return;
+    try {
+      await apiRequest(`/rooms/${editRoom.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(editForm),
+      });
+      toast.success(`Room ${editForm.roomNumber} updated`);
+      setEditRoom(null);
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to update room');
+    }
+  };
+
+  const handleArchiveRoom = async (rm: RoomRow) => {
+    if (!window.confirm(`Archive Room ${rm.room_number}? Active reservations block archival.`)) return;
+    try {
+      await apiRequest(`/rooms/${rm.id}`, { method: 'DELETE' });
+      toast.success(`Room ${rm.room_number} archived`);
+      setEditRoom(null);
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to archive room');
+    }
+  };
 
   const changeStatus = async (id: string, status: string) => {
     try {
@@ -99,19 +148,25 @@ export function RoomsManagementPage() {
         </Button>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {['all', 'available', 'occupied', 'reserved', 'cleaning', 'maintenance'].map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setStatusFilter(s)}
-            className={`px-3.5 py-1.5 text-[10px] uppercase tracking-[0.16em] border ${
-              statusFilter === s ? 'bg-[#292522] text-white border-[#292522]' : 'bg-white text-[#514238] border-[#E8DFD1]'
-            }`}
-          >
-            {s} ({s === 'all' ? rooms.length : rooms.filter((r) => r.status === s).length})
-          </button>
-        ))}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          {['all', 'available', 'occupied', 'reserved', 'cleaning', 'maintenance'].map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setStatusFilter(s)}
+              className={`px-3.5 py-1.5 text-[10px] uppercase tracking-[0.16em] border ${
+                statusFilter === s ? 'bg-[#292522] text-white border-[#292522]' : 'bg-white text-[#514238] border-[#E8DFD1]'
+              }`}
+            >
+              {s} ({s === 'all' ? rooms.length : rooms.filter((r) => r.status === s).length})
+            </button>
+          ))}
+        </div>
+        <div className="relative w-full sm:w-64">
+          <Search className="w-4 h-4 text-[#8D8983] absolute left-3 top-3" />
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search room # or wing..." className="pl-9" />
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -133,22 +188,58 @@ export function RoomsManagementPage() {
                 <p className="text-[11px] text-[#C4A16A] font-medium mt-1">{rm.active_reservation_number}</p>
               )}
             </div>
-            <select
-              value={rm.status}
-              onChange={(e) => changeStatus(rm.id, e.target.value)}
-              className="w-full h-8 border border-[#E8DFD1] bg-[#F6F2EB] text-[11px] px-2"
-            >
-              <option value="available">Available</option>
-              <option value="occupied">Occupied</option>
-              <option value="reserved">Reserved</option>
-              <option value="cleaning">Cleaning</option>
-              <option value="inspected">Inspected</option>
-              <option value="maintenance">Maintenance</option>
-              <option value="out_of_order">Out of Order</option>
-            </select>
+            <div className="space-y-2">
+              <select
+                value={rm.status}
+                onChange={(e) => changeStatus(rm.id, e.target.value)}
+                className="w-full h-8 border border-[#E8DFD1] bg-[#F6F2EB] text-[11px] px-2"
+              >
+                <option value="available">Available</option>
+                <option value="occupied">Occupied</option>
+                <option value="reserved">Reserved</option>
+                <option value="cleaning">Cleaning</option>
+                <option value="inspected">Inspected</option>
+                <option value="maintenance">Maintenance</option>
+                <option value="out_of_order">Out of Order</option>
+              </select>
+              <div className="flex gap-1.5">
+                <Button size="sm" variant="outline" className="flex-1 h-7 text-[10px]" onClick={() => openEditRoom(rm)}>
+                  <Pencil className="w-3 h-3" /> Edit
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-rose-700" onClick={() => handleArchiveRoom(rm)} title="Archive Room">
+                  <Trash2 className="w-3 h-3" />
+                </Button>
+              </div>
+            </div>
           </div>
         ))}
       </div>
+
+      <Dialog open={Boolean(editRoom)} onOpenChange={(o) => !o && setEditRoom(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Room Details &amp; Edit — {editRoom?.room_number}</DialogTitle></DialogHeader>
+          <form onSubmit={handleUpdateRoom} className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div><Label>Room Number</Label><Input required value={editForm.roomNumber} onChange={(e) => setEditForm({ ...editForm, roomNumber: e.target.value })} className="mt-1" /></div>
+              <div><Label>Floor</Label><Input type="number" required value={editForm.floor} onChange={(e) => setEditForm({ ...editForm, floor: Number(e.target.value) })} className="mt-1" /></div>
+            </div>
+            <div>
+              <Label>Category</Label>
+              <select value={editForm.roomTypeId} onChange={(e) => setEditForm({ ...editForm, roomTypeId: e.target.value })} className="w-full h-10 border border-[#E8DFD1] bg-white px-3 text-sm mt-1">
+                {roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.name} ({formatCurrency(rt.base_price)})</option>)}
+              </select>
+            </div>
+            <div><Label>Wing</Label><Input value={editForm.wing} onChange={(e) => setEditForm({ ...editForm, wing: e.target.value })} className="mt-1" /></div>
+            <div><Label>Room Notes</Label><Input value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="mt-1" placeholder="View, balcony, special setup..." /></div>
+            <div className="flex gap-2">
+              <Button type="submit" className="flex-1">Save Changes</Button>
+              {editRoom && (
+                <Button type="button" variant="destructive" onClick={() => handleArchiveRoom(editRoom)}>Archive</Button>
+              )}
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent>

@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 interface FoodItem {
   id: string;
   name: string;
+  description?: string;
   price: string;
   category_id: string;
   category_slug: string;
@@ -416,7 +417,10 @@ export function RestaurantPosPage() {
 
 export function FoodMenuAdminPage() {
   const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('all');
   const [addOpen, setAddOpen] = useState(false);
+  const [editItem, setEditItem] = useState<FoodItem | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', categoryId: '', price: 32, preparationMinutes: 20, description: '' });
   const [form, setForm] = useState({ name: '', restaurantId: '', categoryId: '', price: 32, preparationMinutes: 20, description: '' });
 
   const { data: menu, refetch } = useQuery({
@@ -437,6 +441,44 @@ export function FoodMenuAdminPage() {
     refetch();
   };
 
+  const openEditItem = (item: FoodItem) => {
+    setEditItem(item);
+    setEditForm({
+      name: item.name,
+      categoryId: menu?.categories.find((c) => c.slug === item.category_slug)?.id || menu?.categories[0]?.id || '',
+      price: Number(item.price),
+      preparationMinutes: item.preparation_minutes,
+      description: item.description || '',
+    });
+  };
+
+  const updateItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editItem) return;
+    try {
+      await apiRequest(`/menu/${editItem.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(editForm),
+      });
+      toast.success(`${editForm.name} updated`);
+      setEditItem(null);
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to update dish');
+    }
+  };
+
+  const deleteItem = async (item: FoodItem) => {
+    if (!window.confirm(`Remove "${item.name}" from menu?`)) return;
+    try {
+      await apiRequest(`/menu/${item.id}`, { method: 'DELETE' });
+      toast.success(`${item.name} removed`);
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to delete dish');
+    }
+  };
+
   const createItem = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -450,13 +492,18 @@ export function FoodMenuAdminPage() {
       });
       toast.success('Dish added to menu');
       setAddOpen(false);
+      setForm({ name: '', restaurantId: '', categoryId: '', price: 32, preparationMinutes: 20, description: '' });
       refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to add dish');
     }
   };
 
-  const items = (menu?.items || []).filter((i) => !search || i.name.toLowerCase().includes(search.toLowerCase()));
+  const items = (menu?.items || []).filter((i) => {
+    const matchSearch = !search || i.name.toLowerCase().includes(search.toLowerCase());
+    const matchCat = catFilter === 'all' || i.category_slug === catFilter;
+    return matchSearch && matchCat;
+  });
 
   return (
     <div className="space-y-6">
@@ -467,28 +514,61 @@ export function FoodMenuAdminPage() {
         </div>
         <Button onClick={() => setAddOpen(true)}><Plus className="w-4 h-4" /> Add Menu Item</Button>
       </div>
-      <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search 60 dishes..." className="max-w-md bg-white" />
+      <div className="flex flex-wrap gap-3 items-center">
+        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search dishes..." className="max-w-sm bg-white" />
+        <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="h-10 border border-[#E8DFD1] bg-white px-3 text-xs">
+          <option value="all">All Categories</option>
+          {(menu?.categories || []).map((c) => <option key={c.id} value={c.slug}>{c.name}</option>)}
+        </select>
+      </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {items.map((item) => (
-          <div key={item.id} className="bg-white border border-[#E8DFD1] p-4 flex justify-between items-start gap-3">
-            <div className="space-y-1">
-              <span className="text-[10px] uppercase tracking-wider text-[#C4A16A]">{item.category_name}</span>
-              <h3 className="font-serif text-xl text-[#292522]">{item.name}</h3>
-              <p className="text-xs font-semibold text-[#514238]">{formatCurrency(item.price)} • {item.preparation_minutes} mins</p>
+          <div key={item.id} className="bg-white border border-[#E8DFD1] p-4 flex flex-col justify-between gap-3">
+            <div className="flex justify-between items-start gap-3">
+              <div className="space-y-1">
+                <span className="text-[10px] uppercase tracking-wider text-[#C4A16A]">{item.category_name}</span>
+                <h3 className="font-serif text-xl text-[#292522]">{item.name}</h3>
+                <p className="text-xs font-semibold text-[#514238]">{formatCurrency(item.price)} • {item.preparation_minutes} mins</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggleAvail(item)}
+                className={`px-2.5 py-1 text-[10px] uppercase tracking-wider border ${
+                  item.is_available ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'
+                }`}
+              >
+                {item.is_available ? 'Available' : '86’d'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => toggleAvail(item)}
-              className={`px-2.5 py-1 text-[10px] uppercase tracking-wider border ${
-                item.is_available ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'
-              }`}
-            >
-              {item.is_available ? 'Available' : '86’d'}
-            </button>
+            <div className="flex gap-2 pt-2 border-t border-[#E8DFD1]">
+              <Button size="sm" variant="outline" className="flex-1 h-7 text-[10px]" onClick={() => openEditItem(item)}>Edit</Button>
+              <Button size="sm" variant="ghost" className="h-7 text-[10px] text-rose-700" onClick={() => deleteItem(item)}>Delete</Button>
+            </div>
           </div>
         ))}
       </div>
+
+      <Dialog open={Boolean(editItem)} onOpenChange={(o) => !o && setEditItem(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Edit Menu Item</DialogTitle></DialogHeader>
+          <form onSubmit={updateItem} className="space-y-4">
+            <div><Label>Dish Name</Label><Input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="mt-1" /></div>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <Label>Category</Label>
+                <select value={editForm.categoryId} onChange={(e) => setEditForm({ ...editForm, categoryId: e.target.value })} className="w-full h-10 border border-[#E8DFD1] bg-white px-2 text-xs mt-1">
+                  {(menu?.categories || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+              <div><Label>Price ($)</Label><Input type="number" step="0.5" required value={editForm.price} onChange={(e) => setEditForm({ ...editForm, price: Number(e.target.value) })} className="mt-1" /></div>
+              <div><Label>Prep (min)</Label><Input type="number" required value={editForm.preparationMinutes} onChange={(e) => setEditForm({ ...editForm, preparationMinutes: Number(e.target.value) })} className="mt-1" /></div>
+            </div>
+            <div><Label>Description</Label><Input value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} className="mt-1" /></div>
+            <Button type="submit" className="w-full">Save Changes</Button>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent>

@@ -200,12 +200,14 @@ export function HousekeepingPage() {
 
 export function MaintenancePage() {
   const [newOpen, setNewOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [priorityFilter, setPriorityFilter] = useState('all');
   const [form, setForm] = useState({ roomId: '', equipmentName: '', location: '', issueDescription: '', priority: 'normal', estimatedCost: 150, blockRoom: false });
 
   const { data: requests = [], refetch } = useQuery({
     queryKey: ['admin-maintenance'],
     queryFn: () =>
-      apiRequest<Array<{ id: string; request_number: string; room_number: string | null; equipment_name: string | null; location: string; issue_description: string; priority: string; status: string; technician_name: string | null; actual_cost: string; estimated_cost: string }>>(
+      apiRequest<Array<{ id: string; request_number: string; room_number: string | null; equipment_name: string | null; location: string; issue_description: string; priority: string; status: string; assigned_technician_id?: string | null; technician_name: string | null; actual_cost: string; estimated_cost: string }>>(
         '/maintenance'
       ),
   });
@@ -217,6 +219,9 @@ export function MaintenancePage() {
     queryKey: ['admin-employees'],
     queryFn: () => apiRequest<Array<{ id: string; full_name: string; department_code: string }>>('/employees'),
   });
+
+  const engStaff = employees.filter((e) => e.department_code === 'MAINT' || e.department_code === 'HK');
+  const techOptions = engStaff.length ? engStaff : employees;
 
   const createOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -231,6 +236,16 @@ export function MaintenancePage() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to log request');
     }
+  };
+
+  const assignTech = async (id: string, assignedTechnicianId: string) => {
+    if (!assignedTechnicianId) return;
+    await apiRequest(`/maintenance/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ assignedTechnicianId, status: 'assigned' }),
+    });
+    toast.success('Technician assigned');
+    refetch();
   };
 
   const updateOrder = async (id: string, status: string) => {
@@ -249,20 +264,45 @@ export function MaintenancePage() {
     refetch();
   };
 
+  const filteredRequests = requests.filter((m) => {
+    const matchStatus = statusFilter === 'all' || m.status === statusFilter;
+    const matchPrio = priorityFilter === 'all' || m.priority === priorityFilter;
+    return matchStatus && matchPrio;
+  });
+
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-[10px] uppercase tracking-[0.26em] text-[#C4A16A]">Engineering &amp; Facilities</p>
           <h1 className="font-serif text-4xl text-[#292522] flex items-center gap-2">
-            <Wrench className="w-7 h-7 text-[#C4A16A]" /> Maintenance Work Orders
+            <Wrench className="w-7 h-7 text-[#C4A16A]" /> Maintenance Work Orders ({filteredRequests.length})
           </h1>
         </div>
         <Button onClick={() => setNewOpen(true)}><Plus className="w-4 h-4" /> Log Maintenance Issue</Button>
       </div>
 
+      <div className="bg-white border border-[#E8DFD1] p-4 flex flex-wrap gap-3 items-center">
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="h-9 border border-[#E8DFD1] bg-white px-3 text-xs">
+          <option value="all">All Statuses</option>
+          <option value="reported">Reported</option>
+          <option value="assigned">Assigned</option>
+          <option value="in_progress">In Progress</option>
+          <option value="waiting_for_parts">Waiting for Parts</option>
+          <option value="completed">Completed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="h-9 border border-[#E8DFD1] bg-white px-3 text-xs">
+          <option value="all">All Priorities</option>
+          <option value="low">Low</option>
+          <option value="normal">Normal</option>
+          <option value="high">High</option>
+          <option value="critical">Critical</option>
+        </select>
+      </div>
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {requests.map((m) => (
+        {filteredRequests.map((m) => (
           <div key={m.id} className="bg-white border border-[#E8DFD1] p-5 space-y-3">
             <div className="flex justify-between items-start">
               <div>
@@ -275,16 +315,27 @@ export function MaintenancePage() {
               </Badge>
             </div>
             <p className="text-xs text-[#514238]">{m.issue_description}</p>
-            <div className="flex items-center justify-between pt-2 border-t border-[#E8DFD1] text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E8DFD1] text-xs">
               <span>Est: {formatCurrency(m.estimated_cost)} • Actual: {formatCurrency(m.actual_cost)}</span>
-              <select value={m.status} onChange={(e) => updateOrder(m.id, e.target.value)} className="h-8 border border-[#E8DFD1] bg-[#F6F2EB] px-2">
-                <option value="reported">Reported</option>
-                <option value="assigned">Assigned</option>
-                <option value="in_progress">In Progress</option>
-                <option value="waiting_for_parts">Waiting for Parts</option>
-                <option value="completed">Completed</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
+              <div className="flex gap-2">
+                <select
+                  value={m.assigned_technician_id || ''}
+                  onChange={(e) => assignTech(m.id, e.target.value)}
+                  className="h-8 border border-[#E8DFD1] bg-white px-2 max-w-[160px]"
+                  aria-label="Assign technician"
+                >
+                  <option value="">{m.technician_name || 'Assign Tech...'}</option>
+                  {techOptions.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+                </select>
+                <select value={m.status} onChange={(e) => updateOrder(m.id, e.target.value)} className="h-8 border border-[#E8DFD1] bg-[#F6F2EB] px-2">
+                  <option value="reported">Reported</option>
+                  <option value="assigned">Assigned</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="waiting_for_parts">Waiting for Parts</option>
+                  <option value="completed">Completed</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
             </div>
           </div>
         ))}
