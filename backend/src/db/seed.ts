@@ -1180,7 +1180,7 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
   });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (typeof import.meta !== 'undefined' && import.meta.url && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   seedDatabase()
     .then((res) => {
       console.log('Seed complete:', JSON.stringify(res));

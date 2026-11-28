@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from 'pg';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
@@ -15,7 +15,10 @@ export interface DbExecutor {
   exec(sql: string): Promise<void>;
 }
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const getBaseDir = () =>
+  typeof import.meta !== 'undefined' && import.meta.url
+    ? path.dirname(fileURLToPath(import.meta.url))
+    : process.cwd();
 
 class PgPoolExecutor implements DbExecutor {
   constructor(private pool: Pool) {}
@@ -71,10 +74,11 @@ async function ensureInitialized(): Promise<void> {
   initPromise = (async () => {
     if (env.useEmbeddedPg) {
       if (!pgliteInstance) {
+        const { PGlite } = await import('@electric-sql/pglite');
         if (env.nodeEnv === 'test') {
           pgliteInstance = new PGlite();
         } else {
-          const dataDir = path.resolve(__dirname, '../../.pglite-data');
+          const dataDir = path.resolve(getBaseDir(), '../../.pglite-data');
           fs.mkdirSync(dataDir, { recursive: true });
           pgliteInstance = new PGlite(dataDir);
         }
@@ -154,6 +158,7 @@ export async function resetEmbeddedDatabaseForTest(): Promise<void> {
   if (pgliteInstance) {
     await pgliteInstance.close();
   }
+  const { PGlite } = await import('@electric-sql/pglite');
   pgliteInstance = new PGlite();
   await pgliteInstance.waitReady;
   initialized = true;

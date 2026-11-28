@@ -3,7 +3,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { getDb } from './pool.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __dirname =
+  typeof import.meta !== 'undefined' && import.meta.url
+    ? path.dirname(fileURLToPath(import.meta.url))
+    : process.cwd();
 const migrationsDir = path.resolve(__dirname, '../../../supabase/migrations');
 
 export async function runMigrations(): Promise<string[]> {
@@ -38,7 +41,7 @@ export async function runMigrations(): Promise<string[]> {
   return applied;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (typeof import.meta !== 'undefined' && import.meta.url && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runMigrations()
     .then((applied) => {
       console.log('Migrations complete:', applied.length ? applied.join(', ') : 'up to date');

@@ -1,13 +1,13 @@
 import { createApp } from './app.js';
 import { env } from './config/env.js';
-import { runMigrations } from './db/migrate.js';
-import { seedDatabase } from './db/seed.js';
 
 const app = createApp();
 
 async function bootstrap() {
+  const { runMigrations } = await import('./db/migrate.js');
   await runMigrations();
   if (env.useEmbeddedPg) {
+    const { seedDatabase } = await import('./db/seed.js');
     const res = await seedDatabase();
     if (res.seeded) {
       console.log('Seeded embedded Grand Horizon database:', res.summary);
