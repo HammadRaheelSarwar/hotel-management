@@ -81,10 +81,16 @@ async function ensureInitialized(): Promise<void> {
         await pgliteInstance.waitReady;
       }
     } else if (!poolInstance) {
+      if (!env.databaseUrl) {
+        throw new Error('DATABASE_URL environment variable is required when USE_EMBEDDED_PG is false');
+      }
       poolInstance = new Pool({
         connectionString: env.databaseUrl,
-        ssl: env.databaseUrl.includes('supabase') ? { rejectUnauthorized: false } : undefined,
-        max: 20,
+        ssl:
+          env.databaseUrl.includes('supabase') || env.databaseUrl.includes('sslmode=require')
+            ? { rejectUnauthorized: false }
+            : undefined,
+        max: process.env.VERCEL ? 5 : 20,
       });
     }
     initialized = true;

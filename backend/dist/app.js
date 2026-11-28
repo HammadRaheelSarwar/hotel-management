@@ -19,11 +19,24 @@ import financeRoutes from './routes/finance.routes.js';
 import servicesRoutes from './routes/services.routes.js';
 export function createApp() {
     const app = express();
+    app.set('trust proxy', 1);
+    const allowedOrigins = new Set(env.corsOrigin === '*'
+        ? []
+        : env.corsOrigin
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean));
+    if (process.env.VERCEL_URL) {
+        allowedOrigins.add(`https://${process.env.VERCEL_URL}`);
+    }
+    if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+        allowedOrigins.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+    }
     app.use(helmet({
         crossOriginResourcePolicy: { policy: 'cross-origin' },
     }));
     app.use(cors({
-        origin: env.corsOrigin === '*' ? true : env.corsOrigin.split(',').map((s) => s.trim()),
+        origin: env.corsOrigin === '*' ? true : Array.from(allowedOrigins),
         credentials: true,
     }));
     app.use(compression());
