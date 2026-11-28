@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Montserrat', 'Inter', system-ui, sans-serif;
+    color: #292522;
+    background-color: #F6F2EB;
+  }
+
+  h1, h2, h3, h4, .font-editorial {
+    font-family: 'Cormorant Garamond', 'Playfair Display', Georgia, serif;
+  }
+}
+
+@layer utilities {
+  .luxury-border {
+    border: 1px solid rgba(196, 161, 106, 0.35);
+  }
+  .luxury-hairline {
+    border-color: #E8DFD1;
+  }
+  .nav-tracking {
+    letter-spacing: 0.18em;
+  }
+}
+
+/* Custom scrollbar for dark architectural surfaces */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #F6F2EB;
+}
+::-webkit-scrollbar-thumb {
+  background: #C4A16A;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+}
