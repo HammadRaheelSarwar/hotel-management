@@ -2,7 +2,6 @@
   "name": "grand-horizon-hotel-management-system",
   "version": "1.0.0",
   "private": true,
-  "type": "module",
   "description": "Grand Horizon Luxury Hotel Management System & Public Website",
   "workspaces": [
     "frontend",

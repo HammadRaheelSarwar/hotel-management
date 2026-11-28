@@ -1,7 +1,6 @@
 import { Pool, type PoolClient } from 'pg';
 import type { PGlite } from '@electric-sql/pglite';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import fs from 'fs';
 import { env } from '../config/env.js';
 
@@ -15,10 +14,7 @@ export interface DbExecutor {
   exec(sql: string): Promise<void>;
 }
 
-const getBaseDir = () =>
-  typeof import.meta !== 'undefined' && import.meta.url
-    ? path.dirname(fileURLToPath(import.meta.url))
-    : process.cwd();
+const getBaseDir = () => __dirname;
 
 class PgPoolExecutor implements DbExecutor {
   constructor(private pool: Pool) {}

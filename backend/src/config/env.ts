@@ -1,14 +1,9 @@
 import dotenv from 'dotenv';
 import path from 'path';
-import { fileURLToPath } from 'url';
 
 if (!process.env.VERCEL) {
-  const baseDir =
-    typeof import.meta !== 'undefined' && import.meta.url
-      ? path.dirname(fileURLToPath(import.meta.url))
-      : process.cwd();
-  dotenv.config({ path: path.resolve(baseDir, '../../../.env') });
-  dotenv.config({ path: path.resolve(baseDir, '../../.env') });
+  dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
+  dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 }
 
 export const env = {

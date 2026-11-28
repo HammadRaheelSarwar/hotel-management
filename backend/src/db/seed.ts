@@ -1,6 +1,4 @@
 import bcrypt from 'bcryptjs';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { getDb, withTransaction } from './pool.js';
 import { runMigrations } from './migrate.js';
 import { ALL_PERMISSIONS, ROLE_DEFINITIONS } from '../config/rbac.js';
@@ -1180,7 +1178,7 @@ export async function seedDatabase(): Promise<{ seeded: boolean; summary: Record
   });
 }
 
-if (typeof import.meta !== 'undefined' && import.meta.url && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (require.main === module) {
   seedDatabase()
     .then((res) => {
       console.log('Seed complete:', JSON.stringify(res));
