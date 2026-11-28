@@ -1,7 +1,5 @@
-import { createApp } from './app.js';
+import app from './app.js';
 import { env } from './config/env.js';
-
-const app = createApp();
 
 async function bootstrap() {
   const { runMigrations } = await import('./db/migrate.js');
