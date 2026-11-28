@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+
+# Local embedded database & caches
+.pglite-data/
+.vite/
+coverage/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# Platform & editor files
+.vercel/
+*.log
+.DS_Store
